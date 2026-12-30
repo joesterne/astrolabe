@@ -1,0 +1,357 @@
+import React, { useState } from 'react';
+import { ArrowRight, Edit3, Image as ImageIcon, Lock, RotateCcw, Sparkles, Zap } from 'lucide-react';
+import { isChoiceUnlocked, type NodeEditableFields } from '../engine/storyEngine';
+import { NodeInlineEditor } from './NodeInlineEditor';
+import type {
+  CharacterRelationship,
+  ImageResolution,
+  InventoryItem,
+  StoryChoice,
+  StoryNode,
+} from '../types/story';
+
+interface SceneCardProps {
+  storyTitle: string;
+  storyGenre: string;
+  node: StoryNode;
+  allNodes: StoryNode[];
+  isStartNode: boolean;
+  inventory: InventoryItem[];
+  characters: CharacterRelationship[];
+  lastEventSummary: string | null;
+  canUndoRevision: boolean;
+  onUndoRevision: () => void;
+  imageSize: ImageResolution;
+  onChangeImageSize: (size: ImageResolution) => void;
+  onIllustrateScene: () => void;
+  isIllustrating: boolean;
+  illustrateError: string | null;
+  onSelectChoice: (choice: StoryChoice) => void;
+  onCustomContinue: (actionText: string) => void;
+  isContinuing: boolean;
+  continueError: string | null;
+  onSaveNodeEdit: (nodeId: string, patch: NodeEditableFields) => void;
+  onCreateChildNode: (
+    parentNodeId: string,
+    input: {
+      choiceLabel: string;
+      childTitle: string;
+      childLocation: string;
+      childProse: string;
+    }
+  ) => void;
+}
+
+const RESOLUTIONS: ImageResolution[] = ['1K', '2K', '4K'];
+
+export const SceneCard: React.FC<SceneCardProps> = ({
+  storyTitle,
+  storyGenre,
+  node,
+  allNodes,
+  isStartNode,
+  inventory,
+  characters,
+  lastEventSummary,
+  canUndoRevision,
+  onUndoRevision,
+  imageSize,
+  onChangeImageSize,
+  onIllustrateScene,
+  isIllustrating,
+  illustrateError,
+  onSelectChoice,
+  onCustomContinue,
+  isContinuing,
+  continueError,
+  onSaveNodeEdit,
+  onCreateChildNode,
+}) => {
+  const [customAction, setCustomAction] = useState('');
+  const [imgBroken, setImgBroken] = useState(false);
+  const [isEditing, setIsEditing] = useState(false);
+
+  React.useEffect(() => {
+    setImgBroken(false);
+    setIsEditing(false);
+  }, [node.id]);
+
+  React.useEffect(() => {
+    setImgBroken(false);
+  }, [node.imageUrl]);
+
+  const handleCustomSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = customAction.trim();
+    if (!trimmed || isContinuing) return;
+    onCustomContinue(trimmed);
+    setCustomAction('');
+  };
+
+  return (
+    <article className="bg-white border border-zinc-200 rounded-xl overflow-hidden">
+      {/* Editorial Scene Header */}
+      <div className="px-6 pt-6 pb-5 border-b border-zinc-200 flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-zinc-500">
+            <span className="font-mono tabular-nums text-zinc-700">
+              Scene {String(node.chapterNumber).padStart(2, '0')}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>{node.location}</span>
+            <span aria-hidden="true">·</span>
+            <span>{storyTitle}</span>
+            <span aria-hidden="true">·</span>
+            <span>{storyGenre}</span>
+            {node.isAiGenerated && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="text-[#1D4ED8]">Fast AI Branch</span>
+              </>
+            )}
+          </div>
+          <h1 className="mt-2 font-display text-2xl sm:text-3xl font-semibold tracking-tight text-zinc-950 [text-wrap:balance]">
+            {node.title}
+          </h1>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setIsEditing((prev) => !prev)}
+          aria-pressed={isEditing}
+          className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] ${
+            isEditing
+              ? 'bg-zinc-950 text-white border-zinc-950'
+              : 'bg-white text-zinc-700 border-zinc-300 hover:border-zinc-400 hover:text-zinc-950'
+          }`}
+        >
+          <Edit3 className="w-3.5 h-3.5" aria-hidden="true" />
+          <span>{isEditing ? 'Close Editor' : 'Edit Scene'}</span>
+        </button>
+      </div>
+
+      {/* Illustrated Scene Canvas */}
+      <div className="bg-zinc-100 border-b border-zinc-200">
+        <div className="relative aspect-[16/9] max-h-[360px] w-full overflow-hidden bg-zinc-900">
+          {node.imageUrl && !imgBroken ? (
+            <img
+              src={node.imageUrl}
+              alt={`${node.title} — ${node.location}`}
+              referrerPolicy="no-referrer"
+              onError={() => setImgBroken(true)}
+              className="w-full h-full object-cover"
+            />
+          ) : (
+            <div className="w-full h-full flex flex-col items-center justify-center px-6 text-center bg-gradient-to-br from-zinc-900 via-zinc-800 to-slate-900 text-zinc-200">
+              <ImageIcon className="w-8 h-8 text-zinc-400 mb-3" aria-hidden="true" />
+              <p className="font-display text-lg font-medium text-white">{node.title}</p>
+              <p className="mt-1 text-xs text-zinc-400 max-w-md">
+                {node.imagePrompt}
+              </p>
+            </div>
+          )}
+
+          {isIllustrating && (
+            <div
+              className="absolute inset-0 bg-zinc-950/70 backdrop-blur-[2px] flex flex-col items-center justify-center text-white px-4 text-center"
+              role="status"
+              aria-live="polite"
+            >
+              <div className="w-7 h-7 border-2 border-white/30 border-t-white rounded-full animate-spin mb-3" />
+              <p className="text-sm font-medium">
+                Illustrating scene at {imageSize} resolution...
+              </p>
+              <p className="mt-1 text-xs text-zinc-300">
+                Using Nano Banana 3 studio renderer
+              </p>
+            </div>
+          )}
+        </div>
+
+        {/* Illustration Resolution & Render Toolbar */}
+        <div className="px-6 py-3 bg-[#FAFAFA] flex flex-wrap items-center justify-between gap-3">
+          <div className="text-xs text-zinc-600 flex items-center gap-2">
+            <span>Scene Illustration</span>
+            <span aria-hidden="true">·</span>
+            <span className="font-mono tabular-nums text-zinc-800">
+              {node.imageSize ? `Rendered at ${node.imageSize}` : 'Editorial Artwork'}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div
+              role="group"
+              aria-label="Illustration resolution"
+              className="inline-flex items-center p-0.5 bg-zinc-200/80 rounded-lg"
+            >
+              {RESOLUTIONS.map((size) => {
+                const active = imageSize === size;
+                return (
+                  <button
+                    key={size}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => onChangeImageSize(size)}
+                    className={`px-2.5 py-1 text-xs font-mono font-medium rounded-md transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] ${
+                      active
+                        ? 'bg-white text-zinc-950 shadow-sm'
+                        : 'text-zinc-600 hover:text-zinc-950'
+                    }`}
+                  >
+                    {size}
+                  </button>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              onClick={onIllustrateScene}
+              disabled={isIllustrating}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-[#1D4ED8] hover:bg-[#1E40AF] disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] focus-visible:ring-offset-1"
+            >
+              <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{isIllustrating ? 'Generating...' : `Generate ${imageSize} Art`}</span>
+            </button>
+          </div>
+        </div>
+
+        {illustrateError && (
+          <div
+            role="alert"
+            className="px-6 py-2.5 bg-rose-50 border-t border-rose-200 text-xs text-rose-800"
+          >
+            {illustrateError}
+          </div>
+        )}
+      </div>
+
+      {isEditing ? (
+        <div className="p-6 sm:p-8 bg-white">
+          <NodeInlineEditor
+            node={node}
+            allNodes={allNodes}
+            inventory={inventory}
+            characters={characters}
+            isStartNode={isStartNode}
+            onSave={onSaveNodeEdit}
+            onCreateChildNode={onCreateChildNode}
+            onClose={() => setIsEditing(false)}
+          />
+        </div>
+      ) : (
+        <>
+          {/* Narrative Prose */}
+          <div className="px-6 py-6 sm:px-8 sm:py-7">
+            {(lastEventSummary || canUndoRevision) && (
+              <div className="mb-5 px-3.5 py-2.5 rounded-lg bg-[#FAFAFA] border border-zinc-200 text-xs text-zinc-700 flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  <strong className="font-semibold text-zinc-900">Outcome:</strong>{' '}
+                  {lastEventSummary || 'Scene prose updated'}
+                </span>
+                {canUndoRevision && (
+                  <button
+                    type="button"
+                    onClick={onUndoRevision}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-[#1D4ED8] hover:underline whitespace-nowrap shrink-0"
+                  >
+                    <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                    <span>Undo Revision</span>
+                  </button>
+                )}
+              </div>
+            )}
+
+            <div className="max-w-[65ch] text-[15.5px] leading-[1.75] text-zinc-800 whitespace-pre-line">
+              {node.prose}
+            </div>
+          </div>
+
+          {/* Interactive Branch Choices */}
+          <div className="px-6 pb-6 sm:px-8 sm:pb-8 pt-4 border-t border-zinc-200 bg-[#FAFAFA]/60">
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <h2 className="text-sm font-semibold text-zinc-900">Choose Your Branch</h2>
+              <span className="text-xs text-zinc-500 tabular-nums">
+                {node.choices.length} available {node.choices.length === 1 ? 'path' : 'paths'}
+              </span>
+            </div>
+
+            <div className="space-y-2.5">
+              {node.choices.map((choice) => {
+                const gate = isChoiceUnlocked(choice, inventory, characters);
+                return (
+                  <button
+                    key={choice.id}
+                    type="button"
+                    disabled={!gate.unlocked || isContinuing}
+                    onClick={() => onSelectChoice(choice)}
+                    className={`w-full text-left px-4 py-3.5 rounded-lg border transition-colors flex items-center justify-between gap-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] ${
+                      gate.unlocked
+                        ? 'bg-white border-zinc-200 hover:border-[#1D4ED8] hover:bg-blue-50/30 text-zinc-950'
+                        : 'bg-zinc-100 border-zinc-200 text-zinc-500 cursor-not-allowed'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="text-sm font-medium leading-snug">{choice.label}</div>
+                      <div className="mt-1 text-xs text-zinc-500 flex flex-wrap items-center gap-2">
+                        {gate.unlocked ? (
+                          <span>{choice.consequenceHint || 'Advance story'}</span>
+                        ) : (
+                          <span className="text-amber-800">{gate.reason}</span>
+                        )}
+                      </div>
+                    </div>
+                    {gate.unlocked ? (
+                      <ArrowRight className="w-4 h-4 text-zinc-400 shrink-0" aria-hidden="true" />
+                    ) : (
+                      <Lock className="w-4 h-4 text-zinc-400 shrink-0" aria-hidden="true" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Low-latency Custom AI Continuation */}
+            <form onSubmit={handleCustomSubmit} className="mt-5 pt-5 border-t border-zinc-200">
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <label
+                  htmlFor="custom-branch-input"
+                  className="text-xs font-semibold text-zinc-800 flex items-center gap-1.5"
+                >
+                  <Zap className="w-3.5 h-3.5 text-[#1D4ED8]" aria-hidden="true" />
+                  <span>Improvise Custom Branch</span>
+                </label>
+                <span className="text-xs text-zinc-500">Fast response · Gemini 3.5 Flash Lite</span>
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-2.5">
+                <input
+                  id="custom-branch-input"
+                  type="text"
+                  value={customAction}
+                  onChange={(e) => setCustomAction(e.target.value)}
+                  disabled={isContinuing}
+                  placeholder="Describe what you inspect, say, or attempt next..."
+                  className="flex-1 min-w-0 px-3.5 py-2.5 text-sm bg-white border border-zinc-300 rounded-lg text-zinc-950 placeholder:text-zinc-400 focus:outline-none focus:border-[#1D4ED8] focus:ring-2 focus:ring-[#1D4ED8]/20"
+                />
+                <button
+                  type="submit"
+                  disabled={!customAction.trim() || isContinuing}
+                  className="px-4 py-2.5 text-sm font-medium text-white bg-[#1D4ED8] hover:bg-[#1E40AF] disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] focus-visible:ring-offset-1"
+                >
+                  {isContinuing ? 'Branching...' : 'Continue Story'}
+                </button>
+              </div>
+
+              {continueError && (
+                <p role="alert" className="mt-2 text-xs text-rose-700">
+                  {continueError}
+                </p>
+              )}
+            </form>
+          </div>
+        </>
+      )}
+    </article>
+  );
+};

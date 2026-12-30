@@ -1,0 +1,1054 @@
+import type {
+  AiGeneratedScenePayload,
+  CharacterRelationship,
+  CraftingRecipe,
+  DiscoveredSecret,
+  ImageResolution,
+  InventoryItem,
+  RelationshipChange,
+  ScratchpadNote,
+  ScratchpadNoteKind,
+  StoryChoice,
+  StoryNode,
+  StorySessionState,
+  StoryWorld,
+  TradeOffer,
+} from '../types/story';
+
+export function deriveTrustLabel(score: number): string {
+  if (score <= -3) return 'Hostile';
+  if (score <= -1) return 'Guarded';
+  if (score === 0) return 'Neutral';
+  if (score <= 2) return 'Cordial';
+  return 'Trusted';
+}
+
+export function clampTrustScore(score: number): number {
+  return Math.max(-5, Math.min(5, score));
+}
+
+export function createInitialSession(world: StoryWorld): StorySessionState {
+  return {
+    worldId: world.id,
+    currentNodeId: world.startNodeId,
+    visitedNodeIds: [world.startNodeId],
+    history: [],
+    inventory: world.initialInventory.map((item) => ({ ...item })),
+    characters: world.initialCharacters.map((char) => ({
+      ...char,
+      score: clampTrustScore(char.score),
+      statusLabel: deriveTrustLabel(clampTrustScore(char.score)),
+    })),
+    customNodes: {},
+    completedTradeIds: [],
+    completedCraftRecipeIds: [],
+    discoveredSecrets: [],
+    scratchpadNotes: [],
+    scratchpadFreeform: '',
+    lastEventSummary: null,
+  };
+}
+
+export function getMergedNodes(
+  world: StoryWorld,
+  session: StorySessionState
+): Record<string, StoryNode> {
+  return {
+    ...world.nodes,
+    ...session.customNodes,
+  };
+}
+
+export function isChoiceUnlocked(
+  choice: StoryChoice,
+  inventory: InventoryItem[],
+  characters: CharacterRelationship[]
+): { unlocked: boolean; reason?: string } {
+  if (choice.requiresItemId) {
+    const owned = inventory.find((item) => item.id === choice.requiresItemId && item.quantity > 0);
+    if (!owned) {
+      return {
+        unlocked: false,
+        reason: `Requires item: ${choice.requiresItemId.replace(/_/g, ' ')}`,
+      };
+    }
+  }
+
+  if (choice.requiresCharacterId && typeof choice.minTrust === 'number') {
+    const char = characters.find((c) => c.id === choice.requiresCharacterId);
+    if (!char || char.score < choice.minTrust) {
+      const charName = char ? char.name : choice.requiresCharacterId;
+      return {
+        unlocked: false,
+        reason: `Requires ${charName} trust >= ${choice.minTrust}`,
+      };
+    }
+  }
+
+  return { unlocked: true };
+}
+
+export function applyInventoryUpdates(
+  current: InventoryItem[],
+  addItems: InventoryItem[] = [],
+  removeItemIds: string[] = [],
+  originSceneTitle?: string
+): { items: InventoryItem[]; changesText: string[] } {
+  const next = current.map((item) => ({ ...item }));
+  const changesText: string[] = [];
+
+  for (const itemToAdd of addItems) {
+    if (!itemToAdd.id || !itemToAdd.name) continue;
+    const qty = Math.max(1, itemToAdd.quantity || 1);
+    const existing = next.find(
+      (i) => i.id === itemToAdd.id || i.name.toLowerCase() === itemToAdd.name.toLowerCase()
+    );
+    if (existing) {
+      existing.quantity += qty;
+    } else {
+      next.push({
+        ...itemToAdd,
+        quantity: qty,
+        originScene: itemToAdd.originScene || originSceneTitle,
+      });
+    }
+    changesText.push(`+${qty} ${itemToAdd.name}`);
+  }
+
+  for (const removeId of removeItemIds) {
+    const idx = next.findIndex(
+      (i) => i.id === removeId || i.name.toLowerCase() === removeId.toLowerCase()
+    );
+    if (idx !== -1) {
+      const removed = next[idx];
+      changesText.push(`-1 ${removed.name}`);
+      if (removed.quantity > 1) {
+        removed.quantity -= 1;
+      } else {
+        next.splice(idx, 1);
+      }
+    }
+  }
+
+  return { items: next, changesText };
+}
+
+export function applyRelationshipUpdates(
+  current: CharacterRelationship[],
+  changes: RelationshipChange[] = []
+): { characters: CharacterRelationship[]; changesText: string[] } {
+  const next = current.map((c) => ({ ...c }));
+  const changesText: string[] = [];
+
+  for (const change of changes) {
+    if (!change.characterId || change.delta === 0) continue;
+    const char = next.find(
+      (c) =>
+        c.id.toLowerCase() === change.characterId.toLowerCase() ||
+        c.name.toLowerCase() === change.characterId.toLowerCase()
+    );
+    if (char) {
+      const prevScore = char.score;
+      const updatedScore = clampTrustScore(prevScore + change.delta);
+      char.score = updatedScore;
+      char.statusLabel = deriveTrustLabel(updatedScore);
+      if (change.note) {
+        char.latestNote = change.note;
+      }
+      const sign = change.delta > 0 ? `+${change.delta}` : `${change.delta}`;
+      changesText.push(`${char.name} (${sign})`);
+    }
+  }
+
+  return { characters: next, changesText };
+}
+
+export function applyPrebuiltChoice(
+  world: StoryWorld,
+  session: StorySessionState,
+  choice: StoryChoice,
+  now = Date.now()
+): StorySessionState {
+  const nodes = getMergedNodes(world, session);
+  const currentNode = nodes[session.currentNodeId];
+  if (!currentNode || !choice.targetNodeId || !nodes[choice.targetNodeId]) {
+    return session;
+  }
+
+  const gate = isChoiceUnlocked(choice, session.inventory, session.characters);
+  if (!gate.unlocked) {
+    return session;
+  }
+
+  const targetNode = nodes[choice.targetNodeId];
+  const invResult = applyInventoryUpdates(
+    session.inventory,
+    choice.addItems,
+    choice.removeItemIds,
+    targetNode.title
+  );
+  const relResult = applyRelationshipUpdates(
+    session.characters,
+    choice.relationshipChanges
+  );
+
+  const combinedDeltas = [...invResult.changesText, ...relResult.changesText].join(' · ');
+  const visitedNodeIds = session.visitedNodeIds.includes(targetNode.id)
+    ? session.visitedNodeIds
+    : [...session.visitedNodeIds, targetNode.id];
+
+  return {
+    ...session,
+    currentNodeId: targetNode.id,
+    visitedNodeIds,
+    inventory: invResult.items,
+    characters: relResult.characters,
+    lastEventSummary: combinedDeltas || `Entered ${targetNode.title}`,
+    history: [
+      ...session.history,
+      {
+        id: `hist_${now}_${targetNode.id}`,
+        fromNodeId: currentNode.id,
+        toNodeId: targetNode.id,
+        choiceLabel: choice.label,
+        timestamp: now,
+        deltasSummary: combinedDeltas,
+      },
+    ],
+  };
+}
+
+export function applyAiGeneratedBranch(
+  world: StoryWorld,
+  session: StorySessionState,
+  actionLabel: string,
+  payload: AiGeneratedScenePayload,
+  now = Date.now()
+): StorySessionState {
+  const nodes = getMergedNodes(world, session);
+  const currentNode = nodes[session.currentNodeId];
+  if (!currentNode) return session;
+
+  const newNodeId = `ai_node_${now}`;
+  const nextChapterNumber = currentNode.chapterNumber + 1;
+
+  const invResult = applyInventoryUpdates(
+    session.inventory,
+    payload.addItems?.map((item) => ({
+      id: item.id,
+      name: item.name,
+      description: item.description,
+      quantity: item.quantity,
+      originScene: payload.title,
+    })) ?? [],
+    payload.removeItemIds ?? [],
+    payload.title
+  );
+
+  const relResult = applyRelationshipUpdates(
+    session.characters,
+    payload.relationshipChanges ?? []
+  );
+
+  const newChoices: StoryChoice[] = (payload.choices ?? []).slice(0, 3).map((ch, idx) => ({
+    id: `${newNodeId}_choice_${idx}`,
+    label: ch.label,
+    targetNodeId: null,
+    consequenceHint: ch.consequenceHint,
+  }));
+
+  const generatedTradeOffers: TradeOffer[] = (payload.tradeOffers ?? [])
+    .filter((t) => t.npcId && t.giveItemId && t.receiveItemId && t.receiveItemName)
+    .slice(0, 2)
+    .map((t, idx) => ({
+      id: `${newNodeId}_trade_${idx}`,
+      npcId: t.npcId,
+      npcName: t.npcName,
+      dialogueLine: t.dialogueLine,
+      giveItemId: t.giveItemId,
+      giveItemName: t.giveItemName,
+      giveQuantity: 1,
+      receiveItem: {
+        id: t.receiveItemId,
+        name: t.receiveItemName,
+        description: t.receiveItemDescription,
+        quantity: 1,
+      },
+      minTrust: typeof t.minTrust === 'number' ? t.minTrust : undefined,
+      trustDeltaOnTrade: typeof t.trustDeltaOnTrade === 'number' ? t.trustDeltaOnTrade : 1,
+      repeatable: false,
+      sceneIds: [newNodeId],
+    }));
+
+  const newNode: StoryNode = {
+    id: newNodeId,
+    chapterNumber: nextChapterNumber,
+    title: payload.title || 'Uncharted Branch',
+    location: payload.location || 'Unknown Location',
+    prose: payload.prose,
+    imageUrl: null,
+    imagePrompt: payload.imagePrompt || `${payload.title} in ${payload.location}`,
+    parentId: currentNode.id,
+    sourceChoiceLabel: actionLabel,
+    isAiGenerated: true,
+    choices: newChoices,
+    ...(generatedTradeOffers.length > 0 ? { tradeOffers: generatedTradeOffers } : {}),
+  };
+
+  // Attach a concrete link on the parent node if the user picked an unlinked choice
+  const updatedCustomNodes: Record<string, StoryNode> = {
+    ...session.customNodes,
+    [newNodeId]: newNode,
+  };
+
+  const parentChoices = currentNode.choices.map((c) =>
+    c.label === actionLabel && c.targetNodeId === null
+      ? { ...c, targetNodeId: newNodeId }
+      : c
+  );
+
+  const hasExistingChoice = currentNode.choices.some((c) => c.label === actionLabel);
+  const updatedParentChoices = hasExistingChoice
+    ? parentChoices
+    : [
+        ...parentChoices,
+        {
+          id: `${currentNode.id}_custom_${now}`,
+          label: actionLabel,
+          targetNodeId: newNodeId,
+          consequenceHint: 'Custom branch',
+        },
+      ];
+
+  updatedCustomNodes[currentNode.id] = {
+    ...currentNode,
+    choices: updatedParentChoices,
+  };
+
+  const combinedDeltas = [...invResult.changesText, ...relResult.changesText].join(' · ');
+
+  return {
+    ...session,
+    currentNodeId: newNodeId,
+    visitedNodeIds: [...session.visitedNodeIds, newNodeId],
+    inventory: invResult.items,
+    characters: relResult.characters,
+    customNodes: updatedCustomNodes,
+    lastEventSummary: combinedDeltas || `Branched to ${newNode.title}`,
+    history: [
+      ...session.history,
+      {
+        id: `hist_${now}_${newNodeId}`,
+        fromNodeId: currentNode.id,
+        toNodeId: newNodeId,
+        choiceLabel: actionLabel,
+        timestamp: now,
+        deltasSummary: combinedDeltas,
+      },
+    ],
+  };
+}
+
+export function attachSceneIllustration(
+  world: StoryWorld,
+  session: StorySessionState,
+  nodeId: string,
+  imageUrl: string,
+  imageSize: ImageResolution
+): StorySessionState {
+  const nodes = getMergedNodes(world, session);
+  const target = nodes[nodeId];
+  if (!target) return session;
+
+  return {
+    ...session,
+    customNodes: {
+      ...session.customNodes,
+      [nodeId]: {
+        ...target,
+        imageUrl,
+        imageSize,
+      },
+    },
+  };
+}
+
+export function jumpToVisitedNode(
+  world: StoryWorld,
+  session: StorySessionState,
+  nodeId: string
+): StorySessionState {
+  const nodes = getMergedNodes(world, session);
+  if (!nodes[nodeId]) return session;
+  return {
+    ...session,
+    currentNodeId: nodeId,
+    visitedNodeIds: session.visitedNodeIds.includes(nodeId)
+      ? session.visitedNodeIds
+      : [...session.visitedNodeIds, nodeId],
+    lastEventSummary: `Revisited ${nodes[nodeId].title}`,
+  };
+}
+
+export interface NodeEditableFields {
+  title?: string;
+  location?: string;
+  prose?: string;
+  imagePrompt?: string;
+  choices?: StoryChoice[];
+}
+
+export function updateStoryNode(
+  world: StoryWorld,
+  session: StorySessionState,
+  nodeId: string,
+  patch: NodeEditableFields
+): StorySessionState {
+  const nodes = getMergedNodes(world, session);
+  const existing = nodes[nodeId];
+  if (!existing) return session;
+
+  const updatedNode: StoryNode = {
+    ...existing,
+    ...(typeof patch.title === 'string' ? { title: patch.title } : {}),
+    ...(typeof patch.location === 'string' ? { location: patch.location } : {}),
+    ...(typeof patch.prose === 'string' ? { prose: patch.prose } : {}),
+    ...(typeof patch.imagePrompt === 'string' ? { imagePrompt: patch.imagePrompt } : {}),
+    ...(Array.isArray(patch.choices) ? { choices: patch.choices } : {}),
+  };
+
+  return {
+    ...session,
+    customNodes: {
+      ...session.customNodes,
+      [nodeId]: updatedNode,
+    },
+  };
+}
+
+export function upsertNodeChoice(
+  world: StoryWorld,
+  session: StorySessionState,
+  nodeId: string,
+  choice: StoryChoice
+): StorySessionState {
+  const nodes = getMergedNodes(world, session);
+  const existing = nodes[nodeId];
+  if (!existing) return session;
+
+  const idx = existing.choices.findIndex((c) => c.id === choice.id);
+  const nextChoices =
+    idx >= 0
+      ? existing.choices.map((c, i) => (i === idx ? choice : c))
+      : [...existing.choices, choice];
+
+  return updateStoryNode(world, session, nodeId, { choices: nextChoices });
+}
+
+export function deleteNodeChoice(
+  world: StoryWorld,
+  session: StorySessionState,
+  nodeId: string,
+  choiceId: string
+): StorySessionState {
+  const nodes = getMergedNodes(world, session);
+  const existing = nodes[nodeId];
+  if (!existing) return session;
+
+  return updateStoryNode(world, session, nodeId, {
+    choices: existing.choices.filter((c) => c.id !== choiceId),
+  });
+}
+
+export function createLinkedChildNode(
+  world: StoryWorld,
+  session: StorySessionState,
+  parentNodeId: string,
+  input: {
+    choiceLabel: string;
+    childTitle: string;
+    childLocation: string;
+    childProse: string;
+    consequenceHint?: string;
+  },
+  now = Date.now()
+): { session: StorySessionState; newNodeId: string } {
+  const nodes = getMergedNodes(world, session);
+  const parent = nodes[parentNodeId];
+  if (!parent) {
+    return { session, newNodeId: '' };
+  }
+
+  const newNodeId = `node_custom_${now}`;
+  const newNode: StoryNode = {
+    id: newNodeId,
+    chapterNumber: parent.chapterNumber + 1,
+    title: input.childTitle.trim() || 'New Branch Scene',
+    location: input.childLocation.trim() || parent.location,
+    prose:
+      input.childProse.trim() ||
+      'Write the unfolding events of this scene or use Co-Author Chat to draft it.',
+    imageUrl: null,
+    imagePrompt: `${input.childTitle || 'Scene'} at ${input.childLocation || parent.location}`,
+    parentId: parent.id,
+    sourceChoiceLabel: input.choiceLabel.trim() || 'Continue onward',
+    choices: [],
+  };
+
+  const newChoice: StoryChoice = {
+    id: `choice_${now}`,
+    label: input.choiceLabel.trim() || `Proceed to ${newNode.title}`,
+    targetNodeId: newNodeId,
+    consequenceHint: input.consequenceHint?.trim() || 'Authored branch',
+  };
+
+  const nextSession: StorySessionState = {
+    ...session,
+    customNodes: {
+      ...session.customNodes,
+      [parent.id]: {
+        ...parent,
+        choices: [...parent.choices, newChoice],
+      },
+      [newNodeId]: newNode,
+    },
+  };
+
+  return { session: nextSession, newNodeId };
+}
+
+export function deleteNodeAndUnlink(
+  world: StoryWorld,
+  session: StorySessionState,
+  nodeId: string
+): StorySessionState {
+  if (nodeId === world.startNodeId) {
+    return session;
+  }
+
+  const nodes = getMergedNodes(world, session);
+  if (!nodes[nodeId]) return session;
+
+  const nextCustomNodes: Record<string, StoryNode> = { ...session.customNodes };
+  delete nextCustomNodes[nodeId];
+
+  // Unlink choices pointing to deleted node
+  for (const node of Object.values(nodes)) {
+    if (node.id === nodeId) continue;
+    const hasLink = node.choices.some((c) => c.targetNodeId === nodeId);
+    if (hasLink) {
+      nextCustomNodes[node.id] = {
+        ...(nextCustomNodes[node.id] ?? node),
+        choices: (nextCustomNodes[node.id] ?? node).choices.filter(
+          (c) => c.targetNodeId !== nodeId
+        ),
+      };
+    }
+  }
+
+  const fallbackCurrent =
+    session.currentNodeId === nodeId ? world.startNodeId : session.currentNodeId;
+
+  return {
+    ...session,
+    currentNodeId: fallbackCurrent,
+    visitedNodeIds: session.visitedNodeIds.filter((id) => id !== nodeId),
+    customNodes: nextCustomNodes,
+    lastEventSummary: `Removed branch node`,
+  };
+}
+
+export function getAvailableTradesForNode(
+  world: StoryWorld,
+  session: StorySessionState,
+  nodeId: string
+): TradeOffer[] {
+  const nodes = getMergedNodes(world, session);
+  const currentNode = nodes[nodeId];
+  const worldLevelTrades = (world.tradeOffers ?? []).filter(
+    (offer) => !offer.sceneIds || offer.sceneIds.length === 0 || offer.sceneIds.includes(nodeId)
+  );
+  const nodeLevelTrades = currentNode?.tradeOffers ?? [];
+
+  const seenIds = new Set<string>();
+  const combined: TradeOffer[] = [];
+  for (const offer of [...nodeLevelTrades, ...worldLevelTrades]) {
+    if (!seenIds.has(offer.id)) {
+      seenIds.add(offer.id);
+      combined.push(offer);
+    }
+  }
+  return combined;
+}
+
+export function evaluateTradeOffer(
+  offer: TradeOffer,
+  inventory: InventoryItem[],
+  characters: CharacterRelationship[],
+  completedTradeIds: string[] = []
+): { unlocked: boolean; completed: boolean; reason?: string } {
+  const completed = !offer.repeatable && completedTradeIds.includes(offer.id);
+  if (completed) {
+    return {
+      unlocked: false,
+      completed: true,
+      reason: 'Trade completed',
+    };
+  }
+
+  const requiredQty = Math.max(1, offer.giveQuantity || 1);
+  const ownedItem = inventory.find(
+    (item) =>
+      item.id === offer.giveItemId ||
+      item.name.toLowerCase() === offer.giveItemName.toLowerCase()
+  );
+
+  if (!ownedItem || ownedItem.quantity < requiredQty) {
+    return {
+      unlocked: false,
+      completed: false,
+      reason: `Requires ${requiredQty}x ${offer.giveItemName}`,
+    };
+  }
+
+  if (typeof offer.minTrust === 'number') {
+    const npc = characters.find(
+      (c) =>
+        c.id.toLowerCase() === offer.npcId.toLowerCase() ||
+        c.name.toLowerCase() === offer.npcName.toLowerCase()
+    );
+    if (!npc || npc.score < offer.minTrust) {
+      return {
+        unlocked: false,
+        completed: false,
+        reason: `Requires ${offer.npcName} trust >= ${offer.minTrust}`,
+      };
+    }
+  }
+
+  return { unlocked: true, completed: false };
+}
+
+export function executeNpcTrade(
+  world: StoryWorld,
+  session: StorySessionState,
+  offer: TradeOffer,
+  now = Date.now()
+): StorySessionState {
+  const completedIds = session.completedTradeIds ?? [];
+  const check = evaluateTradeOffer(offer, session.inventory, session.characters, completedIds);
+  if (!check.unlocked) {
+    return session;
+  }
+
+  const nodes = getMergedNodes(world, session);
+  const currentNode = nodes[session.currentNodeId];
+  const sceneId = currentNode?.id ?? session.currentNodeId;
+  const requiredQty = Math.max(1, offer.giveQuantity || 1);
+  const removeIds = Array.from({ length: requiredQty }, () => offer.giveItemId);
+
+  const invResult = applyInventoryUpdates(
+    session.inventory,
+    [
+      {
+        ...offer.receiveItem,
+        quantity: Math.max(1, offer.receiveItem.quantity || 1),
+        originScene: `Traded with ${offer.npcName}`,
+      },
+    ],
+    removeIds,
+    `Traded with ${offer.npcName}`
+  );
+
+  const trustDelta = typeof offer.trustDeltaOnTrade === 'number' ? offer.trustDeltaOnTrade : 1;
+  const relResult =
+    trustDelta !== 0
+      ? applyRelationshipUpdates(session.characters, [
+          {
+            characterId: offer.npcId,
+            delta: trustDelta,
+            note: `Exchanged ${offer.giveItemName} for ${offer.receiveItem.name}.`,
+          },
+        ])
+      : { characters: session.characters, changesText: [] };
+
+  const combinedDeltas = [...invResult.changesText, ...relResult.changesText].join(' · ');
+  const nextCompletedIds =
+    !offer.repeatable && !completedIds.includes(offer.id)
+      ? [...completedIds, offer.id]
+      : completedIds;
+
+  return {
+    ...session,
+    inventory: invResult.items,
+    characters: relResult.characters,
+    completedTradeIds: nextCompletedIds,
+    lastEventSummary: combinedDeltas || `Traded with ${offer.npcName}`,
+    history: [
+      ...session.history,
+      {
+        id: `hist_trade_${now}_${offer.id}`,
+        fromNodeId: sceneId,
+        toNodeId: sceneId,
+        choiceLabel: `Traded ${offer.giveItemName} for ${offer.receiveItem.name} (${offer.npcName})`,
+        timestamp: now,
+        deltasSummary: combinedDeltas,
+      },
+    ],
+  };
+}
+
+export function executeCustomBarter(
+  world: StoryWorld,
+  session: StorySessionState,
+  params: {
+    npcId: string;
+    npcName: string;
+    giveItemId: string;
+    giveItemName: string;
+    receiveItem: InventoryItem;
+    trustDelta: number;
+    npcDialogue: string;
+  },
+  now = Date.now()
+): StorySessionState {
+  const owned = session.inventory.find(
+    (item) =>
+      (item.id === params.giveItemId ||
+        item.name.toLowerCase() === params.giveItemName.toLowerCase()) &&
+      item.quantity > 0
+  );
+  if (!owned) {
+    return session;
+  }
+
+  const nodes = getMergedNodes(world, session);
+  const currentNode = nodes[session.currentNodeId];
+  const sceneId = currentNode?.id ?? session.currentNodeId;
+
+  const invResult = applyInventoryUpdates(
+    session.inventory,
+    [
+      {
+        ...params.receiveItem,
+        quantity: Math.max(1, params.receiveItem.quantity || 1),
+        originScene: `Bartered with ${params.npcName}`,
+      },
+    ],
+    [owned.id],
+    `Bartered with ${params.npcName}`
+  );
+
+  const relResult =
+    params.trustDelta !== 0
+      ? applyRelationshipUpdates(session.characters, [
+          {
+            characterId: params.npcId,
+            delta: params.trustDelta,
+            note: params.npcDialogue || `Bartered ${owned.name} for ${params.receiveItem.name}.`,
+          },
+        ])
+      : { characters: session.characters, changesText: [] };
+
+  const combinedDeltas = [...invResult.changesText, ...relResult.changesText].join(' · ');
+
+  return {
+    ...session,
+    inventory: invResult.items,
+    characters: relResult.characters,
+    lastEventSummary: combinedDeltas || `Bartered with ${params.npcName}`,
+    history: [
+      ...session.history,
+      {
+        id: `hist_barter_${now}`,
+        fromNodeId: sceneId,
+        toNodeId: sceneId,
+        choiceLabel: `Bartered ${owned.name} for ${params.receiveItem.name} (${params.npcName})`,
+        timestamp: now,
+        deltasSummary: combinedDeltas,
+      },
+    ],
+  };
+}
+
+export function addScratchpadNote(
+  session: StorySessionState,
+  input: {
+    kind: ScratchpadNoteKind;
+    text: string;
+    sceneTitle?: string;
+  },
+  now = Date.now()
+): StorySessionState {
+  const trimmed = input.text.trim();
+  if (!trimmed) {
+    return session;
+  }
+
+  const existing = session.scratchpadNotes ?? [];
+  const nextNote: ScratchpadNote = {
+    id: `note_${now}_${existing.length}`,
+    kind: input.kind,
+    text: trimmed,
+    sceneTitle: input.sceneTitle,
+    resolved: false,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  return {
+    ...session,
+    scratchpadNotes: [nextNote, ...existing],
+  };
+}
+
+export function toggleScratchpadNoteResolved(
+  session: StorySessionState,
+  noteId: string,
+  now = Date.now()
+): StorySessionState {
+  const existing = session.scratchpadNotes ?? [];
+  return {
+    ...session,
+    scratchpadNotes: existing.map((note) =>
+      note.id === noteId
+        ? { ...note, resolved: !note.resolved, updatedAt: now }
+        : note
+    ),
+  };
+}
+
+export function updateScratchpadNoteText(
+  session: StorySessionState,
+  noteId: string,
+  text: string,
+  now = Date.now()
+): StorySessionState {
+  const trimmed = text.trim();
+  if (!trimmed) return session;
+  const existing = session.scratchpadNotes ?? [];
+  return {
+    ...session,
+    scratchpadNotes: existing.map((note) =>
+      note.id === noteId ? { ...note, text: trimmed, updatedAt: now } : note
+    ),
+  };
+}
+
+export function deleteScratchpadNote(
+  session: StorySessionState,
+  noteId: string
+): StorySessionState {
+  const existing = session.scratchpadNotes ?? [];
+  return {
+    ...session,
+    scratchpadNotes: existing.filter((note) => note.id !== noteId),
+  };
+}
+
+export function updateScratchpadFreeform(
+  session: StorySessionState,
+  text: string
+): StorySessionState {
+  return {
+    ...session,
+    scratchpadFreeform: text,
+  };
+}
+
+export function findMatchingCraftingRecipe(
+  world: StoryWorld,
+  itemAId: string,
+  itemBId: string,
+  completedCraftRecipeIds: string[] = []
+): CraftingRecipe | null {
+  if (!itemAId || !itemBId || itemAId === itemBId) {
+    return null;
+  }
+
+  const recipes = world.craftingRecipes ?? [];
+  for (const recipe of recipes) {
+    if (completedCraftRecipeIds.includes(recipe.id)) continue;
+    const [r1, r2] = recipe.ingredientIds;
+    const matchesOrder =
+      (r1 === itemAId && r2 === itemBId) || (r1 === itemBId && r2 === itemAId);
+    if (matchesOrder) {
+      return recipe;
+    }
+  }
+  return null;
+}
+
+export function executeCraftingRecipe(
+  world: StoryWorld,
+  session: StorySessionState,
+  recipe: CraftingRecipe,
+  now = Date.now()
+): StorySessionState {
+  const completed = session.completedCraftRecipeIds ?? [];
+  if (completed.includes(recipe.id)) {
+    return session;
+  }
+
+  const [idA, idB] = recipe.ingredientIds;
+  const itemA = session.inventory.find((i) => i.id === idA && i.quantity > 0);
+  const itemB = session.inventory.find((i) => i.id === idB && i.quantity > 0);
+  if (!itemA || !itemB) {
+    return session;
+  }
+
+  const consumeIds = (recipe.consumeIngredientIds ?? []).filter(
+    (id) => id === idA || id === idB
+  );
+
+  const originText = `Crafted from ${itemA.name} + ${itemB.name}`;
+  const invResult = applyInventoryUpdates(
+    session.inventory,
+    [
+      {
+        ...recipe.resultItem,
+        quantity: Math.max(1, recipe.resultItem.quantity || 1),
+        originScene: originText,
+      },
+    ],
+    consumeIds,
+    originText
+  );
+
+  const nodes = getMergedNodes(world, session);
+  const currentNode = nodes[session.currentNodeId];
+  const sceneId = currentNode?.id ?? session.currentNodeId;
+  const sceneLabel = currentNode
+    ? `Scene ${String(currentNode.chapterNumber).padStart(2, '0')} · ${currentNode.title}`
+    : undefined;
+
+  const newSecret: DiscoveredSecret = {
+    id: `secret_${now}_${recipe.id}`,
+    title: recipe.resultItem.name,
+    detail: recipe.secretText,
+    ingredientNames: [itemA.name, itemB.name],
+    timestamp: now,
+  };
+
+  const withClue = addScratchpadNote(
+    {
+      ...session,
+      inventory: invResult.items,
+      completedCraftRecipeIds: [...completed, recipe.id],
+      discoveredSecrets: [newSecret, ...(session.discoveredSecrets ?? [])],
+    },
+    {
+      kind: 'clue',
+      text: `${recipe.resultItem.name}: ${recipe.secretText}`,
+      sceneTitle: sceneLabel,
+    },
+    now
+  );
+
+  const combinedDeltas = invResult.changesText.join(' · ');
+
+  return {
+    ...withClue,
+    lastEventSummary: `Discovered ${recipe.resultItem.name} (${combinedDeltas})`,
+    history: [
+      ...session.history,
+      {
+        id: `hist_craft_${now}_${recipe.id}`,
+        fromNodeId: sceneId,
+        toNodeId: sceneId,
+        choiceLabel: `Combined ${itemA.name} + ${itemB.name} → ${recipe.resultItem.name}`,
+        timestamp: now,
+        deltasSummary: combinedDeltas,
+      },
+    ],
+  };
+}
+
+export function executeCustomCraft(
+  world: StoryWorld,
+  session: StorySessionState,
+  params: {
+    itemAId: string;
+    itemBId: string;
+    resultItem: InventoryItem;
+    secretText: string;
+    consumeInputs?: boolean;
+  },
+  now = Date.now()
+): StorySessionState {
+  if (!params.itemAId || !params.itemBId || params.itemAId === params.itemBId) {
+    return session;
+  }
+
+  const itemA = session.inventory.find((i) => i.id === params.itemAId && i.quantity > 0);
+  const itemB = session.inventory.find((i) => i.id === params.itemBId && i.quantity > 0);
+  if (!itemA || !itemB) {
+    return session;
+  }
+
+  const consumeIds = params.consumeInputs ? [itemA.id, itemB.id] : [];
+  const originText = `Crafted from ${itemA.name} + ${itemB.name}`;
+  const invResult = applyInventoryUpdates(
+    session.inventory,
+    [
+      {
+        ...params.resultItem,
+        quantity: Math.max(1, params.resultItem.quantity || 1),
+        originScene: originText,
+      },
+    ],
+    consumeIds,
+    originText
+  );
+
+  const nodes = getMergedNodes(world, session);
+  const currentNode = nodes[session.currentNodeId];
+  const sceneId = currentNode?.id ?? session.currentNodeId;
+  const sceneLabel = currentNode
+    ? `Scene ${String(currentNode.chapterNumber).padStart(2, '0')} · ${currentNode.title}`
+    : undefined;
+
+  const newSecret: DiscoveredSecret = {
+    id: `secret_custom_${now}`,
+    title: params.resultItem.name,
+    detail: params.secretText,
+    ingredientNames: [itemA.name, itemB.name],
+    timestamp: now,
+  };
+
+  const withClue = addScratchpadNote(
+    {
+      ...session,
+      inventory: invResult.items,
+      discoveredSecrets: [newSecret, ...(session.discoveredSecrets ?? [])],
+    },
+    {
+      kind: 'clue',
+      text: `${params.resultItem.name}: ${params.secretText}`,
+      sceneTitle: sceneLabel,
+    },
+    now
+  );
+
+  const combinedDeltas = invResult.changesText.join(' · ');
+
+  return {
+    ...withClue,
+    lastEventSummary: `Discovered ${params.resultItem.name} (${combinedDeltas})`,
+    history: [
+      ...session.history,
+      {
+        id: `hist_craft_custom_${now}`,
+        fromNodeId: sceneId,
+        toNodeId: sceneId,
+        choiceLabel: `Combined ${itemA.name} + ${itemB.name} → ${params.resultItem.name}`,
+        timestamp: now,
+        deltasSummary: combinedDeltas,
+      },
+    ],
+  };
+}
+
+
+
+
