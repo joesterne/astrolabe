@@ -12,6 +12,7 @@ import {
   MessageSquare,
   NotebookPen,
   PenLine,
+  RotateCcw,
   Send,
   Trash2,
   Users,
@@ -109,6 +110,7 @@ interface LiveSidebarProps {
   }) => Promise<BarterProposalResult>;
   discoveredSecrets: DiscoveredSecret[];
   onCombineItems: (itemAId: string, itemBId: string) => Promise<CraftAttemptResult>;
+  onRewindHistoryEntry: (entryId: string) => void;
   scratchpadNotes: ScratchpadNote[];
   scratchpadFreeform: string;
   currentSceneLabel: string;
@@ -143,6 +145,7 @@ export const LiveSidebar: React.FC<LiveSidebarProps> = ({
   onProposeBarter,
   discoveredSecrets,
   onCombineItems,
+  onRewindHistoryEntry,
   scratchpadNotes,
   scratchpadFreeform,
   currentSceneLabel,
@@ -806,21 +809,37 @@ export const LiveSidebar: React.FC<LiveSidebarProps> = ({
                 No choices recorded yet. Select a branch to begin your trail.
               </p>
             ) : (
-              <ol className="space-y-2.5">
+              <ol className="space-y-3">
                 {history
-                  .slice(-4)
+                  .slice(-8)
                   .reverse()
                   .map((entry, idx) => (
                     <li key={entry.id} className="text-xs text-zinc-700 leading-snug">
-                      <span className="font-mono tabular-nums text-zinc-400 mr-1.5">
-                        {String(history.length - idx).padStart(2, '0')}.
-                      </span>
-                      <span className="font-medium text-zinc-900">{entry.choiceLabel}</span>
-                      {entry.deltasSummary && (
-                        <div className="mt-0.5 pl-6 text-[11px] text-zinc-500">
-                          {entry.deltasSummary}
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <span className="font-mono tabular-nums text-zinc-400 mr-1.5">
+                            {String(history.length - idx).padStart(2, '0')}.
+                          </span>
+                          <span className="font-medium text-zinc-900">{entry.choiceLabel}</span>
+                          {entry.deltasSummary && (
+                            <div className="mt-0.5 pl-6 text-[11px] text-zinc-500">
+                              {entry.deltasSummary}
+                            </div>
+                          )}
                         </div>
-                      )}
+                        {entry.snapshotBefore && (
+                          <button
+                            type="button"
+                            onClick={() => onRewindHistoryEntry(entry.id)}
+                            aria-label={`Rewind before ${entry.choiceLabel}`}
+                            title="Rewind items, trust, and scene back before this step"
+                            className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium text-[#1D4ED8] hover:bg-blue-50 border border-zinc-200 rounded transition-colors whitespace-nowrap shrink-0"
+                          >
+                            <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                            <span>Rewind</span>
+                          </button>
+                        )}
+                      </div>
                     </li>
                   ))}
               </ol>

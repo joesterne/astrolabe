@@ -22,6 +22,8 @@ import {
   getAvailableTradesForNode,
   getMergedNodes,
   isChoiceUnlocked,
+  rewindToHistoryEntry,
+  rewindToNodeSnapshot,
   toggleScratchpadNoteResolved,
   updateScratchpadFreeform,
   updateScratchpadNoteText,
@@ -578,6 +580,68 @@ test('crafting bench matches recipes order-independently, discovers secrets, log
   assert.equal(session.discoveredSecrets?.length, 3);
   assert.equal(session.scratchpadNotes?.length, 3);
 });
+
+test('snapshot rewind restores inventory, character trust, craft secrets, and history on step and node rewind', () => {
+  const snapWorld: StoryWorld = {
+    ...mockWorld,
+    initialInventory: [
+      { id: 'lantern', name: 'Brass Lantern', description: 'Lights dark halls.', quantity: 1 },
+      { id: 'seal', name: 'Guild Seal', description: 'Engraved token.', quantity: 1 },
+    ],
+    craftingRecipes: [
+      {
+        id: 'r_seal',
+        ingredientIds: ['lantern', 'seal'],
+        resultItem: { id: 'decoded_seal', name: 'Decoded Seal', description: 'Cipher exposed.', quantity: 1 },
+        secretText: 'Hidden vault bearing revealed.',
+        consumeIngredientIds: ['seal'],
+      },
+    ],
+  };
+
+  let session = createInitialSession(snapWorld);
+  assert.ok(session.snapshotsByNodeId?.n1);
+
+  // Step 1: advance from n1 -> n2 (gains Iron Key, Vance +2)
+  session = applyPrebuiltChoice(snapWorld, session, snapWorld.nodes.n1.choices[0], 1000);
+  assert.equal(session.currentNodeId, 'n2');
+  assert.equal(session.characters[0].score, 2);
+  assert.equal(session.inventory.some((i) => i.id === 'key'), true);
+
+  // Step 2: craft on n2 (consumes Guild Seal, adds Decoded Seal + Clue)
+  const recipe = findMatchingCraftingRecipe(snapWorld, 'lantern', 'seal', session.completedCraftRecipeIds);
+  session = executeCraftingRecipe(snapWorld, session, recipe!, 1100);
+  assert.equal(session.inventory.some((i) => i.id === 'seal'), false);
+  assert.equal(session.inventory.some((i) => i.id === 'decoded_seal'), true);
+  assert.equal(session.discoveredSecrets?.length, 1);
+
+  // Step 3: advance from n2 -> n3 (removes Brass Lantern)
+  session = applyPrebuiltChoice(snapWorld, session, snapWorld.nodes.n2.choices[0], 1200);
+  assert.equal(session.currentNodeId, 'n3');
+  assert.equal(session.inventory.some((i) => i.id === 'lantern'), false);
+  assert.equal(session.history.length, 3);
+
+  // Rewind via Decision Log before step 2 (the craft): should land back on n2 before crafting
+  const craftEntryId = session.history[1].id;
+  const rewoundBeforeCraft = rewindToHistoryEntry(snapWorld, session, craftEntryId);
+  assert.equal(rewoundBeforeCraft.currentNodeId, 'n2');
+  assert.equal(rewoundBeforeCraft.history.length, 1);
+  assert.equal(rewoundBeforeCraft.inventory.some((i) => i.id === 'seal'), true);
+  assert.equal(rewoundBeforeCraft.inventory.some((i) => i.id === 'decoded_seal'), false);
+  assert.equal(rewoundBeforeCraft.inventory.some((i) => i.id === 'lantern'), true);
+  assert.equal(rewoundBeforeCraft.discoveredSecrets?.length, 0);
+  assert.equal(rewoundBeforeCraft.characters[0].score, 2);
+
+  // Rewind via Branch Map node snapshot back to n1: restores initial items, score 0, empty history
+  const rewoundToStart = rewindToNodeSnapshot(snapWorld, session, 'n1');
+  assert.equal(rewoundToStart.currentNodeId, 'n1');
+  assert.equal(rewoundToStart.history.length, 0);
+  assert.equal(rewoundToStart.characters[0].score, 0);
+  assert.equal(rewoundToStart.inventory.some((i) => i.id === 'key'), false);
+  assert.equal(rewoundToStart.inventory.some((i) => i.id === 'lantern'), true);
+  assert.equal(rewoundToStart.inventory.some((i) => i.id === 'seal'), true);
+});
+
 
 
 

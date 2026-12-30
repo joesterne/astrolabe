@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Download, FileText, Play } from 'lucide-react';
+import { Download, FileText, Play, RotateCcw } from 'lucide-react';
 import {
   layoutBranchGraph,
   NODE_CARD_HEIGHT,
@@ -13,6 +13,7 @@ interface BranchMapViewProps {
   world: StoryWorld;
   session: StorySessionState;
   onJumpToNode: (nodeId: string) => void;
+  onRewindToNodeSnapshot: (nodeId: string) => void;
   onSaveNodeEdit: (nodeId: string, patch: NodeEditableFields) => void;
   onCreateChildNode: (
     parentNodeId: string,
@@ -32,6 +33,7 @@ export const BranchMapView: React.FC<BranchMapViewProps> = ({
   world,
   session,
   onJumpToNode,
+  onRewindToNodeSnapshot,
   onSaveNodeEdit,
   onCreateChildNode,
   onDeleteNode,
@@ -240,14 +242,27 @@ export const BranchMapView: React.FC<BranchMapViewProps> = ({
               </h2>
             </div>
 
-            <button
-              type="button"
-              onClick={() => onJumpToNode(selectedNode.id)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-[#1D4ED8] hover:bg-[#1E40AF] rounded-lg transition-colors whitespace-nowrap shrink-0"
-            >
-              <Play className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Play from This Scene</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {(session.snapshotsByNodeId?.[selectedNode.id] ||
+                selectedNode.id === world.startNodeId) && (
+                <button
+                  type="button"
+                  onClick={() => onRewindToNodeSnapshot(selectedNode.id)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-zinc-800 bg-[#FAFAFA] hover:bg-zinc-100 border border-zinc-300 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Rewind Snapshot</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => onJumpToNode(selectedNode.id)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-[#1D4ED8] hover:bg-[#1E40AF] rounded-lg transition-colors whitespace-nowrap shrink-0"
+              >
+                <Play className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Play from This Scene</span>
+              </button>
+            </div>
           </div>
 
           <NodeInlineEditor

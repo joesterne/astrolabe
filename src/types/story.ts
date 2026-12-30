@@ -110,6 +110,18 @@ export interface StoryWorld {
   craftingRecipes?: CraftingRecipe[];
 }
 
+export interface StateSnapshot {
+  currentNodeId: string;
+  visitedNodeIds: string[];
+  inventory: InventoryItem[];
+  characters: CharacterRelationship[];
+  completedTradeIds: string[];
+  completedCraftRecipeIds: string[];
+  discoveredSecrets: DiscoveredSecret[];
+  scratchpadNotes: ScratchpadNote[];
+  lastEventSummary: string | null;
+}
+
 export interface HistoryEntry {
   id: string;
   fromNodeId: string;
@@ -117,6 +129,7 @@ export interface HistoryEntry {
   choiceLabel: string;
   timestamp: number;
   deltasSummary: string;
+  snapshotBefore?: StateSnapshot;
 }
 
 export type ScratchpadNoteKind = 'clue' | 'theory';
@@ -144,6 +157,7 @@ export interface StorySessionState {
   discoveredSecrets?: DiscoveredSecret[];
   scratchpadNotes?: ScratchpadNote[];
   scratchpadFreeform?: string;
+  snapshotsByNodeId?: Record<string, StateSnapshot>;
   lastEventSummary: string | null;
 }
 

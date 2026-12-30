@@ -8,12 +8,30 @@ import type {
   RelationshipChange,
   ScratchpadNote,
   ScratchpadNoteKind,
+  StateSnapshot,
   StoryChoice,
   StoryNode,
   StorySessionState,
   StoryWorld,
   TradeOffer,
 } from '../types/story';
+
+export function captureStateSnapshot(session: StorySessionState): StateSnapshot {
+  return {
+    currentNodeId: session.currentNodeId,
+    visitedNodeIds: [...session.visitedNodeIds],
+    inventory: session.inventory.map((i) => ({ ...i })),
+    characters: session.characters.map((c) => ({ ...c })),
+    completedTradeIds: [...(session.completedTradeIds ?? [])],
+    completedCraftRecipeIds: [...(session.completedCraftRecipeIds ?? [])],
+    discoveredSecrets: (session.discoveredSecrets ?? []).map((s) => ({
+      ...s,
+      ingredientNames: [...s.ingredientNames] as [string, string],
+    })),
+    scratchpadNotes: (session.scratchpadNotes ?? []).map((n) => ({ ...n })),
+    lastEventSummary: session.lastEventSummary,
+  };
+}
 
 export function deriveTrustLabel(score: number): string {
   if (score <= -3) return 'Hostile';
@@ -28,7 +46,7 @@ export function clampTrustScore(score: number): number {
 }
 
 export function createInitialSession(world: StoryWorld): StorySessionState {
-  return {
+  const base: StorySessionState = {
     worldId: world.id,
     currentNodeId: world.startNodeId,
     visitedNodeIds: [world.startNodeId],
@@ -46,6 +64,13 @@ export function createInitialSession(world: StoryWorld): StorySessionState {
     scratchpadNotes: [],
     scratchpadFreeform: '',
     lastEventSummary: null,
+  };
+
+  return {
+    ...base,
+    snapshotsByNodeId: {
+      [world.startNodeId]: captureStateSnapshot(base),
+    },
   };
 }
 
@@ -181,6 +206,7 @@ export function applyPrebuiltChoice(
   }
 
   const targetNode = nodes[choice.targetNodeId];
+  const snapshotBefore = captureStateSnapshot(session);
   const invResult = applyInventoryUpdates(
     session.inventory,
     choice.addItems,
@@ -197,7 +223,7 @@ export function applyPrebuiltChoice(
     ? session.visitedNodeIds
     : [...session.visitedNodeIds, targetNode.id];
 
-  return {
+  const nextState: StorySessionState = {
     ...session,
     currentNodeId: targetNode.id,
     visitedNodeIds,
@@ -213,8 +239,17 @@ export function applyPrebuiltChoice(
         choiceLabel: choice.label,
         timestamp: now,
         deltasSummary: combinedDeltas,
+        snapshotBefore,
       },
     ],
+  };
+
+  return {
+    ...nextState,
+    snapshotsByNodeId: {
+      ...(session.snapshotsByNodeId ?? {}),
+      [targetNode.id]: captureStateSnapshot(nextState),
+    },
   };
 }
 
@@ -229,6 +264,7 @@ export function applyAiGeneratedBranch(
   const currentNode = nodes[session.currentNodeId];
   if (!currentNode) return session;
 
+  const snapshotBefore = captureStateSnapshot(session);
   const newNodeId = `ai_node_${now}`;
   const nextChapterNumber = currentNode.chapterNumber + 1;
 
@@ -327,7 +363,7 @@ export function applyAiGeneratedBranch(
 
   const combinedDeltas = [...invResult.changesText, ...relResult.changesText].join(' · ');
 
-  return {
+  const nextState: StorySessionState = {
     ...session,
     currentNodeId: newNodeId,
     visitedNodeIds: [...session.visitedNodeIds, newNodeId],
@@ -344,8 +380,17 @@ export function applyAiGeneratedBranch(
         choiceLabel: actionLabel,
         timestamp: now,
         deltasSummary: combinedDeltas,
+        snapshotBefore,
       },
     ],
+  };
+
+  return {
+    ...nextState,
+    snapshotsByNodeId: {
+      ...(session.snapshotsByNodeId ?? {}),
+      [newNodeId]: captureStateSnapshot(nextState),
+    },
   };
 }
 
@@ -641,6 +686,7 @@ export function executeNpcTrade(
     return session;
   }
 
+  const snapshotBefore = captureStateSnapshot(session);
   const nodes = getMergedNodes(world, session);
   const currentNode = nodes[session.currentNodeId];
   const sceneId = currentNode?.id ?? session.currentNodeId;
@@ -693,6 +739,7 @@ export function executeNpcTrade(
         choiceLabel: `Traded ${offer.giveItemName} for ${offer.receiveItem.name} (${offer.npcName})`,
         timestamp: now,
         deltasSummary: combinedDeltas,
+        snapshotBefore,
       },
     ],
   };
@@ -722,6 +769,7 @@ export function executeCustomBarter(
     return session;
   }
 
+  const snapshotBefore = captureStateSnapshot(session);
   const nodes = getMergedNodes(world, session);
   const currentNode = nodes[session.currentNodeId];
   const sceneId = currentNode?.id ?? session.currentNodeId;
@@ -766,6 +814,7 @@ export function executeCustomBarter(
         choiceLabel: `Bartered ${owned.name} for ${params.receiveItem.name} (${params.npcName})`,
         timestamp: now,
         deltasSummary: combinedDeltas,
+        snapshotBefore,
       },
     ],
   };
@@ -897,6 +946,7 @@ export function executeCraftingRecipe(
     return session;
   }
 
+  const snapshotBefore = captureStateSnapshot(session);
   const consumeIds = (recipe.consumeIngredientIds ?? []).filter(
     (id) => id === idA || id === idB
   );
@@ -959,6 +1009,7 @@ export function executeCraftingRecipe(
         choiceLabel: `Combined ${itemA.name} + ${itemB.name} → ${recipe.resultItem.name}`,
         timestamp: now,
         deltasSummary: combinedDeltas,
+        snapshotBefore,
       },
     ],
   };
@@ -986,6 +1037,7 @@ export function executeCustomCraft(
     return session;
   }
 
+  const snapshotBefore = captureStateSnapshot(session);
   const consumeIds = params.consumeInputs ? [itemA.id, itemB.id] : [];
   const originText = `Crafted from ${itemA.name} + ${itemB.name}`;
   const invResult = applyInventoryUpdates(
@@ -1044,10 +1096,116 @@ export function executeCustomCraft(
         choiceLabel: `Combined ${itemA.name} + ${itemB.name} → ${params.resultItem.name}`,
         timestamp: now,
         deltasSummary: combinedDeltas,
+        snapshotBefore,
       },
     ],
   };
 }
+
+function applySnapshotToSession(
+  world: StoryWorld,
+  session: StorySessionState,
+  snapshot: StateSnapshot,
+  trimmedHistory: StorySessionState['history'],
+  summary: string
+): StorySessionState {
+  const nodes = getMergedNodes(world, session);
+  const validNodeId = nodes[snapshot.currentNodeId]
+    ? snapshot.currentNodeId
+    : world.startNodeId;
+
+  const nextSnapshotsByNodeId: Record<string, StateSnapshot> = {};
+  for (const [nId, snap] of Object.entries(session.snapshotsByNodeId ?? {})) {
+    if (snapshot.visitedNodeIds.includes(nId)) {
+      nextSnapshotsByNodeId[nId] = snap;
+    }
+  }
+  nextSnapshotsByNodeId[validNodeId] = {
+    ...snapshot,
+    currentNodeId: validNodeId,
+  };
+
+  return {
+    ...session,
+    currentNodeId: validNodeId,
+    visitedNodeIds: [...snapshot.visitedNodeIds],
+    inventory: snapshot.inventory.map((i) => ({ ...i })),
+    characters: snapshot.characters.map((c) => ({ ...c })),
+    completedTradeIds: [...snapshot.completedTradeIds],
+    completedCraftRecipeIds: [...snapshot.completedCraftRecipeIds],
+    discoveredSecrets: snapshot.discoveredSecrets.map((s) => ({
+      ...s,
+      ingredientNames: [...s.ingredientNames] as [string, string],
+    })),
+    scratchpadNotes: snapshot.scratchpadNotes.map((n) => ({ ...n })),
+    history: trimmedHistory,
+    snapshotsByNodeId: nextSnapshotsByNodeId,
+    lastEventSummary: summary,
+  };
+}
+
+export function rewindToHistoryEntry(
+  world: StoryWorld,
+  session: StorySessionState,
+  entryId: string
+): StorySessionState {
+  const idx = session.history.findIndex((h) => h.id === entryId);
+  if (idx === -1) return session;
+  const entry = session.history[idx];
+  if (!entry.snapshotBefore) return session;
+
+  return applySnapshotToSession(
+    world,
+    session,
+    entry.snapshotBefore,
+    session.history.slice(0, idx),
+    `Rewound before: ${entry.choiceLabel}`
+  );
+}
+
+export function rewindToNodeSnapshot(
+  world: StoryWorld,
+  session: StorySessionState,
+  nodeId: string
+): StorySessionState {
+  const nodes = getMergedNodes(world, session);
+  const targetNode = nodes[nodeId];
+  if (!targetNode) return session;
+
+  const storedSnapshot = session.snapshotsByNodeId?.[nodeId];
+  const fallbackStartSnapshot =
+    nodeId === world.startNodeId
+      ? captureStateSnapshot(createInitialSession(world))
+      : undefined;
+  const snapshot = storedSnapshot ?? fallbackStartSnapshot;
+  if (!snapshot) return session;
+
+  let trimmedHistory = session.history;
+  if (nodeId === world.startNodeId) {
+    trimmedHistory = [];
+  } else {
+    let lastArrivalIdx = -1;
+    for (let i = session.history.length - 1; i >= 0; i--) {
+      const item = session.history[i];
+      if (item.toNodeId === nodeId && item.fromNodeId !== item.toNodeId) {
+        lastArrivalIdx = i;
+        break;
+      }
+    }
+    if (lastArrivalIdx >= 0) {
+      trimmedHistory = session.history.slice(0, lastArrivalIdx + 1);
+    }
+  }
+
+  return applySnapshotToSession(
+    world,
+    session,
+    snapshot,
+    trimmedHistory,
+    `Rewound snapshot to ${targetNode.title}`
+  );
+}
+
 
 
 

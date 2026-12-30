@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { BookOpen, Download, FileText, Plus, Upload } from 'lucide-react';
+import { BookOpen, Download, FileText, Plus, Upload, Wand2 } from 'lucide-react';
 import type { StoryWorld } from '../types/story';
 
 interface StoryLibraryViewProps {
@@ -17,6 +17,8 @@ interface StoryLibraryViewProps {
     companionRole: string;
     startingItemName: string;
   }) => void;
+  onGenerateWorldWithAi: (input: { prompt: string; genre: string }) => Promise<void>;
+  isGeneratingWorld: boolean;
   onExportActiveJson: () => void;
   onExportActiveMarkdown: () => void;
   onImportStoryJson: (jsonText: string) => void;
@@ -28,12 +30,18 @@ export const StoryLibraryView: React.FC<StoryLibraryViewProps> = ({
   activeWorldId,
   onSelectWorld,
   onCreateCustomWorld,
+  onGenerateWorldWithAi,
+  isGeneratingWorld,
   onExportActiveJson,
   onExportActiveMarkdown,
   onImportStoryJson,
   importError,
 }) => {
   const [showCreate, setShowCreate] = useState(false);
+  const [showAiGenerator, setShowAiGenerator] = useState(false);
+  const [aiPrompt, setAiPrompt] = useState('');
+  const [aiGenre, setAiGenre] = useState('Atmospheric Mystery');
+  const [aiError, setAiError] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [genre, setGenre] = useState('Literary Mystery');
   const [premise, setPremise] = useState('');
@@ -45,6 +53,28 @@ export const StoryLibraryView: React.FC<StoryLibraryViewProps> = ({
   const [startingItemName, setStartingItemName] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleGenerateWorld = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = aiPrompt.trim();
+    if (!trimmed) {
+      setAiError('Describe the world concept, setting, or mystery you want to generate.');
+      return;
+    }
+    setAiError(null);
+    try {
+      await onGenerateWorldWithAi({
+        prompt: trimmed,
+        genre: aiGenre.trim() || 'Interactive Fiction',
+      });
+      setAiPrompt('');
+      setShowAiGenerator(false);
+    } catch (err) {
+      setAiError(
+        err instanceof Error ? err.message : 'Unable to generate story world.'
+      );
+    }
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -130,11 +160,27 @@ export const StoryLibraryView: React.FC<StoryLibraryViewProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => setShowCreate((prev) => !prev)}
+            onClick={() => {
+              setShowCreate((prev) => !prev);
+              setShowAiGenerator(false);
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-zinc-700 bg-white border border-zinc-300 hover:border-zinc-400 rounded-lg transition-colors whitespace-nowrap shrink-0"
+          >
+            <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>{showCreate ? 'Close Author Form' : 'New Custom Story'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setShowAiGenerator((prev) => !prev);
+              setShowCreate(false);
+              setAiError(null);
+            }}
+            aria-expanded={showAiGenerator}
             className="inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-medium text-white bg-[#1D4ED8] hover:bg-[#1E40AF] rounded-lg transition-colors whitespace-nowrap shrink-0"
           >
-            <Plus className="w-4 h-4" aria-hidden="true" />
-            <span>{showCreate ? 'Close Author Form' : 'New Custom Story'}</span>
+            <Wand2 className="w-4 h-4" aria-hidden="true" />
+            <span>{showAiGenerator ? 'Close World Generator' : 'Generate World with AI'}</span>
           </button>
         </div>
       </div>
@@ -143,6 +189,116 @@ export const StoryLibraryView: React.FC<StoryLibraryViewProps> = ({
         <div role="alert" className="mt-4 px-4 py-2.5 bg-rose-50 border border-rose-200 rounded-lg text-xs text-rose-800">
           {importError}
         </div>
+      )}
+
+      {showAiGenerator && (
+        <form
+          onSubmit={handleGenerateWorld}
+          className="mt-6 p-5 bg-[#FAFAFA] border border-zinc-200 rounded-xl space-y-4"
+        >
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <div>
+              <h2 className="font-display text-lg font-semibold text-zinc-950">
+                AI Multi-Scene World Architect
+              </h2>
+              <p className="mt-0.5 text-xs text-zinc-500">
+                Generate a complete 4–5 scene branching story with starting items, NPCs, trades, and crafting secrets from one prompt.
+              </p>
+            </div>
+            <span className="text-[11px] font-mono text-zinc-500">Gemini Helium</span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="sm:col-span-2">
+              <label htmlFor="ai-world-prompt" className="block text-xs font-medium text-zinc-700 mb-1">
+                Story Premise &amp; Setting
+              </label>
+              <textarea
+                id="ai-world-prompt"
+                rows={3}
+                value={aiPrompt}
+                onChange={(e) => {
+                  setAiPrompt(e.target.value);
+                  setAiError(null);
+                }}
+                disabled={isGeneratingWorld}
+                placeholder="e.g., A snowbound Alpine cable-car observatory where two archivists hide a coded weather ledger..."
+                className="w-full px-3 py-2 text-sm bg-white border border-zinc-300 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="ai-world-genre" className="block text-xs font-medium text-zinc-700 mb-1">
+                Genre / Tone
+              </label>
+              <input
+                id="ai-world-genre"
+                type="text"
+                value={aiGenre}
+                onChange={(e) => setAiGenre(e.target.value)}
+                disabled={isGeneratingWorld}
+                placeholder="Atmospheric Mystery"
+                className="w-full px-3 py-2 text-sm bg-white border border-zinc-300 rounded-lg focus:outline-none focus:border-[#1D4ED8]"
+              />
+              <div className="mt-2 space-y-1">
+                <p className="text-[11px] text-zinc-500">Quick prompts:</p>
+                <button
+                  type="button"
+                  disabled={isGeneratingWorld}
+                  onClick={() => {
+                    setAiPrompt(
+                      'A moonlit botanical conservatory sealed during a storm where a stolen seed vault key triggers three rival suspects.'
+                    );
+                    setAiError(null);
+                  }}
+                  className="block text-left text-[11px] text-[#1D4ED8] hover:underline"
+                >
+                  Glass Conservatory Heist
+                </button>
+                <button
+                  type="button"
+                  disabled={isGeneratingWorld}
+                  onClick={() => {
+                    setAiPrompt(
+                      'A silent relay station orbiting a bruised gas giant where the station logbook replays tomorrow morning.'
+                    );
+                    setAiError(null);
+                  }}
+                  className="block text-left text-[11px] text-[#1D4ED8] hover:underline"
+                >
+                  Orbital Relay Anomaly
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {aiError && (
+            <p role="alert" className="text-xs text-rose-700">
+              {aiError}
+            </p>
+          )}
+
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              disabled={isGeneratingWorld}
+              onClick={() => setShowAiGenerator(false)}
+              className="px-4 py-2 text-xs font-medium text-zinc-700 bg-white border border-zinc-300 rounded-lg hover:bg-zinc-50 disabled:opacity-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={isGeneratingWorld}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#1D4ED8] hover:bg-[#1E40AF] disabled:opacity-60 rounded-lg"
+            >
+              <Wand2 className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>
+                {isGeneratingWorld ? 'Architecting multi-scene world...' : 'Generate Branching World'}
+              </span>
+            </button>
+          </div>
+        </form>
       )}
 
       {showCreate && (

@@ -1,5 +1,17 @@
-import React, { useState } from 'react';
-import { ArrowRight, Edit3, Image as ImageIcon, Lock, RotateCcw, Sparkles, Zap } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  ArrowRight,
+  Edit3,
+  Image as ImageIcon,
+  Lock,
+  Pause,
+  Play,
+  RotateCcw,
+  Sparkles,
+  Square,
+  Volume2,
+  Zap,
+} from 'lucide-react';
 import { isChoiceUnlocked, type NodeEditableFields } from '../engine/storyEngine';
 import { NodeInlineEditor } from './NodeInlineEditor';
 import type {
@@ -9,6 +21,16 @@ import type {
   StoryChoice,
   StoryNode,
 } from '../types/story';
+
+export type NarratorVoiceId = 'Charon' | 'Kore' | 'Puck' | 'Fenrir' | 'Zephyr';
+
+const NARRATOR_VOICES: Array<{ id: NarratorVoiceId; label: string }> = [
+  { id: 'Charon', label: 'Charon · Deep Narrator' },
+  { id: 'Kore', label: 'Kore · Warm Literary' },
+  { id: 'Fenrir', label: 'Fenrir · Gravelly' },
+  { id: 'Puck', label: 'Puck · Brisk' },
+  { id: 'Zephyr', label: 'Zephyr · Clear' },
+];
 
 interface SceneCardProps {
   storyTitle: string;
@@ -26,6 +48,7 @@ interface SceneCardProps {
   onIllustrateScene: () => void;
   isIllustrating: boolean;
   illustrateError: string | null;
+  onNarrateScene: (voice: NarratorVoiceId) => Promise<string>;
   onSelectChoice: (choice: StoryChoice) => void;
   onCustomContinue: (actionText: string) => void;
   isContinuing: boolean;
@@ -60,6 +83,7 @@ export const SceneCard: React.FC<SceneCardProps> = ({
   onIllustrateScene,
   isIllustrating,
   illustrateError,
+  onNarrateScene,
   onSelectChoice,
   onCustomContinue,
   isContinuing,
@@ -70,15 +94,80 @@ export const SceneCard: React.FC<SceneCardProps> = ({
   const [customAction, setCustomAction] = useState('');
   const [imgBroken, setImgBroken] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
+  const [narratorVoice, setNarratorVoice] = useState<NarratorVoiceId>('Charon');
+  const [isNarratingLoading, setIsNarratingLoading] = useState(false);
+  const [audioStatus, setAudioStatus] = useState<'idle' | 'playing' | 'paused'>('idle');
+  const [narrateError, setNarrateError] = useState<string | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const loadedAudioKeyRef = useRef<string | null>(null);
 
-  React.useEffect(() => {
+  const stopAudio = () => {
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.currentTime = 0;
+      audioRef.current = null;
+    }
+    loadedAudioKeyRef.current = null;
+    setAudioStatus('idle');
+  };
+
+  useEffect(() => {
     setImgBroken(false);
     setIsEditing(false);
+    setNarrateError(null);
+    stopAudio();
   }, [node.id]);
 
-  React.useEffect(() => {
+  useEffect(() => {
+    return () => {
+      stopAudio();
+    };
+  }, []);
+
+  useEffect(() => {
     setImgBroken(false);
   }, [node.imageUrl]);
+
+  const handleToggleNarration = async () => {
+    setNarrateError(null);
+    const activeKey = `${node.id}::${narratorVoice}::${node.prose.length}`;
+
+    if (audioRef.current && loadedAudioKeyRef.current === activeKey) {
+      if (audioStatus === 'playing') {
+        audioRef.current.pause();
+        setAudioStatus('paused');
+      } else {
+        await audioRef.current.play();
+        setAudioStatus('playing');
+      }
+      return;
+    }
+
+    stopAudio();
+    setIsNarratingLoading(true);
+    try {
+      const audioUrl = await onNarrateScene(narratorVoice);
+      const audio = new Audio(audioUrl);
+      audio.onended = () => {
+        setAudioStatus('idle');
+      };
+      audio.onerror = () => {
+        setNarrateError('Unable to decode scene audio playback.');
+        setAudioStatus('idle');
+      };
+      audioRef.current = audio;
+      loadedAudioKeyRef.current = activeKey;
+      await audio.play();
+      setAudioStatus('playing');
+    } catch (err) {
+      setNarrateError(
+        err instanceof Error ? err.message : 'Unable to generate scene narration.'
+      );
+      setAudioStatus('idle');
+    } finally {
+      setIsNarratingLoading(false);
+    }
+  };
 
   const handleCustomSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -241,8 +330,84 @@ export const SceneCard: React.FC<SceneCardProps> = ({
         </div>
       ) : (
         <>
-          {/* Narrative Prose */}
+          {/* Narrative Prose & Voiceover */}
           <div className="px-6 py-6 sm:px-8 sm:py-7">
+            <div className="pb-4 mb-5 border-b border-zinc-100 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-xs text-zinc-600">
+                <Volume2 className="w-3.5 h-3.5 text-zinc-500" aria-hidden="true" />
+                <span className="font-medium text-zinc-800">Scene Voiceover</span>
+                {audioStatus === 'playing' && (
+                  <span className="font-mono text-[11px] text-[#1D4ED8]">Playing</span>
+                )}
+                {audioStatus === 'paused' && (
+                  <span className="font-mono text-[11px] text-zinc-500">Paused</span>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <label htmlFor="scene-narrator-voice" className="sr-only">
+                  Narrator voice
+                </label>
+                <select
+                  id="scene-narrator-voice"
+                  value={narratorVoice}
+                  onChange={(e) => {
+                    stopAudio();
+                    setNarratorVoice(e.target.value as NarratorVoiceId);
+                  }}
+                  disabled={isNarratingLoading}
+                  className="px-2.5 py-1.5 text-xs bg-white border border-zinc-300 rounded-lg text-zinc-800 focus:outline-none focus:border-[#1D4ED8]"
+                >
+                  {NARRATOR_VOICES.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.label}
+                    </option>
+                  ))}
+                </select>
+
+                <button
+                  type="button"
+                  onClick={handleToggleNarration}
+                  disabled={isNarratingLoading}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-zinc-900 bg-[#FAFAFA] hover:bg-zinc-100 border border-zinc-300 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8]"
+                >
+                  {audioStatus === 'playing' ? (
+                    <>
+                      <Pause className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Pause Audio</span>
+                    </>
+                  ) : audioStatus === 'paused' ? (
+                    <>
+                      <Play className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Resume Audio</span>
+                    </>
+                  ) : (
+                    <>
+                      <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>{isNarratingLoading ? 'Generating Audio...' : 'Listen to Scene'}</span>
+                    </>
+                  )}
+                </button>
+
+                {audioStatus !== 'idle' && (
+                  <button
+                    type="button"
+                    onClick={stopAudio}
+                    aria-label="Stop scene narration"
+                    className="inline-flex items-center justify-center p-1.5 text-zinc-600 hover:text-zinc-950 bg-white border border-zinc-300 rounded-lg transition-colors"
+                  >
+                    <Square className="w-3 h-3" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {narrateError && (
+              <div role="alert" className="mb-4 px-3 py-2 bg-rose-50 border border-rose-200 rounded-lg text-xs text-rose-800">
+                {narrateError}
+              </div>
+            )}
+
             {(lastEventSummary || canUndoRevision) && (
               <div className="mb-5 px-3.5 py-2.5 rounded-lg bg-[#FAFAFA] border border-zinc-200 text-xs text-zinc-700 flex flex-wrap items-center justify-between gap-2">
                 <span>

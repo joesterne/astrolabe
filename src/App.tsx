@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { STORY_WORLDS } from './data/stories';
 import {
   addScratchpadNote,
@@ -17,6 +17,8 @@ import {
   getAvailableTradesForNode,
   getMergedNodes,
   jumpToVisitedNode,
+  rewindToHistoryEntry,
+  rewindToNodeSnapshot,
   toggleScratchpadNoteResolved,
   updateScratchpadFreeform,
   updateStoryNode,
@@ -35,7 +37,7 @@ import {
   type StoredImageRecord,
 } from './utils/imageStore';
 import { Header, type ActiveView } from './components/Header';
-import { SceneCard } from './components/SceneCard';
+import { SceneCard, type NarratorVoiceId } from './components/SceneCard';
 import {
   CHATBOT_ROLES,
   LiveSidebar,
@@ -180,7 +182,9 @@ export default function App() {
   const [isContinuing, setIsContinuing] = useState(false);
   const [continueError, setContinueError] = useState<string | null>(null);
   const [isApplyingAction, setIsApplyingAction] = useState(false);
+  const [isGeneratingWorld, setIsGeneratingWorld] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
+  const audioCacheRef = useRef<Record<string, string>>({});
   const [undoRevision, setUndoRevision] = useState<{
     worldId: string;
     nodeId: string;
@@ -783,6 +787,72 @@ export default function App() {
     setActiveView('play');
   };
 
+  const handleRewindToNodeSnapshot = (nodeId: string) => {
+    setUndoRevision(null);
+    updateActiveSession((prev) => rewindToNodeSnapshot(activeWorld, prev, nodeId));
+    setActiveView('play');
+  };
+
+  const handleRewindHistoryEntry = (entryId: string) => {
+    setUndoRevision(null);
+    updateActiveSession((prev) => rewindToHistoryEntry(activeWorld, prev, entryId));
+  };
+
+  const handleNarrateScene = async (voice: NarratorVoiceId): Promise<string> => {
+    const cacheKey = `${activeWorld.id}::${currentNode.id}::${voice}::${currentNode.prose.length}`;
+    const cached = audioCacheRef.current[cacheKey];
+    if (cached) {
+      return cached;
+    }
+
+    const res = await fetch('/api/ai/narrate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sceneTitle: currentNode.title,
+        text: currentNode.prose,
+        voice,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.audioBase64) {
+      throw new Error(data.error || 'Unable to generate scene voiceover.');
+    }
+
+    const mime = data.mimeType || 'audio/wav';
+    const dataUri = `data:${mime};base64,${data.audioBase64}`;
+    audioCacheRef.current[cacheKey] = dataUri;
+    return dataUri;
+  };
+
+  const handleGenerateWorldWithAi = async (input: {
+    prompt: string;
+    genre: string;
+  }) => {
+    setIsGeneratingWorld(true);
+    try {
+      const res = await fetch('/api/ai/generate-world', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(input),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.world) {
+        throw new Error(data.error || 'Unable to generate multi-scene story world.');
+      }
+
+      const generatedWorld = data.world as StoryWorld;
+      setCustomWorlds((prev) => [generatedWorld, ...prev]);
+      setActiveWorldId(generatedWorld.id);
+      setActiveView('play');
+      setIllustrateError(null);
+      setContinueError(null);
+      setUndoRevision(null);
+    } finally {
+      setIsGeneratingWorld(false);
+    }
+  };
+
   const handleSelectWorld = (worldId: string) => {
     setActiveWorldId(worldId);
     setActiveView('play');
@@ -922,6 +992,7 @@ export default function App() {
                 onIllustrateScene={handleIllustrateScene}
                 isIllustrating={isIllustrating}
                 illustrateError={illustrateError}
+                onNarrateScene={handleNarrateScene}
                 onSelectChoice={handleSelectChoice}
                 onCustomContinue={handleContinueWithAi}
                 isContinuing={isContinuing}
@@ -936,6 +1007,7 @@ export default function App() {
                 world={activeWorld}
                 session={currentSession}
                 onJumpToNode={handleJumpToNode}
+                onRewindToNodeSnapshot={handleRewindToNodeSnapshot}
                 onSaveNodeEdit={handleSaveNodeEdit}
                 onCreateChildNode={handleCreateChildNode}
                 onDeleteNode={handleDeleteNode}
@@ -950,6 +1022,8 @@ export default function App() {
                 activeWorldId={activeWorld.id}
                 onSelectWorld={handleSelectWorld}
                 onCreateCustomWorld={handleCreateCustomWorld}
+                onGenerateWorldWithAi={handleGenerateWorldWithAi}
+                isGeneratingWorld={isGeneratingWorld}
                 onExportActiveJson={handleExportJson}
                 onExportActiveMarkdown={handleExportMarkdown}
                 onImportStoryJson={handleImportStoryJson}
@@ -971,6 +1045,7 @@ export default function App() {
               onProposeBarter={handleProposeBarter}
               discoveredSecrets={currentSession.discoveredSecrets ?? []}
               onCombineItems={handleCombineItems}
+              onRewindHistoryEntry={handleRewindHistoryEntry}
               scratchpadNotes={currentSession.scratchpadNotes ?? []}
               scratchpadFreeform={currentSession.scratchpadFreeform ?? ''}
               currentSceneLabel={`Scene ${String(currentNode.chapterNumber).padStart(2, '0')} · ${currentNode.title}`}
