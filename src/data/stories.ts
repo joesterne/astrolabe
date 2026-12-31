@@ -45,6 +45,29 @@ export const STORY_WORLDS: StoryWorld[] = [
         latestNote: 'Owes you safe passage from an earlier storm run.',
       },
     ],
+    initialCodexEntries: [
+      {
+        id: 'codex_obs_horologium',
+        title: 'Order of the Horologium',
+        category: 'faction',
+        summary:
+          'Scholarly guild of clockmakers and celestial cartographers charged with keeping Veridia’s municipal timepieces synchronized to the Royal Astrolabe.',
+      },
+      {
+        id: 'codex_obs_great_stilling',
+        title: 'The Great Stilling of 1894',
+        category: 'history',
+        summary:
+          'An unexplained three-minute cessation of every brass regulator tower across Veridia during the winter solstice, leading to sealed archive protocols.',
+      },
+      {
+        id: 'codex_obs_astrolabe_escapement',
+        title: 'Royal Astrolabe Escapement',
+        category: 'terminology',
+        summary:
+          'Counterweighted bronze gear-train suspending the dome aperture ring; missing a single crown gear halts both meridian tracking and vault pressure locks.',
+      },
+    ],
     tradeOffers: [
       {
         id: 'trade_obs_hall_kestrel_flare',
@@ -243,6 +266,15 @@ export const STORY_WORLDS: StoryWorld[] = [
           'Close editorial study of a brass drafting table inside a clockwork observatory with engraved bronze star plates, calipers, and candlelight',
         parentId: 'obs_hall',
         sourceChoiceLabel: 'Examine the snapped escapement and desk chart',
+        unlockCodexEntries: [
+          {
+            id: 'codex_obs_solstice_azimuth',
+            title: 'Vernal Solstitial Azimuth',
+            category: 'terminology',
+            summary:
+              'Unpublished angular offset carved into private star-plates allowing an eclipse alignment three minutes before official midnight.',
+          },
+        ],
         choices: [
           {
             id: 'c_study_to_vault',
@@ -292,6 +324,22 @@ export const STORY_WORLDS: StoryWorld[] = [
           'Quiet subterranean stone archive vault with oak bookshelves, leather star atlases, and polished brass pneumatic message tubes illuminated by a shaft of cool moonlight',
         parentId: 'obs_hall',
         sourceChoiceLabel: 'Descend into the subterranean Pneumatic Vault',
+        unlockCodexEntries: [
+          {
+            id: 'codex_obs_station_four',
+            title: 'Pneumatic Station 4',
+            category: 'terminology',
+            summary:
+              'High-pressure brass dispatch trunk linking the subterranean star-atlas stacks directly to the West Cliff mooring winch house.',
+          },
+          {
+            id: 'codex_obs_cartographers_schism',
+            title: 'Cartographer Ledger Scandal',
+            category: 'history',
+            summary:
+              'A series of unsigned midnight canister dispatches diverting precision escapement components away from official guild inventories.',
+          },
+        ],
         choices: [
           {
             id: 'c_vault_to_pier',
@@ -343,6 +391,15 @@ export const STORY_WORLDS: StoryWorld[] = [
           'High-altitude stone mooring pier shrouded in coastal mist, taut steel rigging cables, weathered brass signal lanterns glowing softly in twilight fog',
         parentId: 'obs_hall',
         sourceChoiceLabel: 'Cross the misted walkway to Captain Kestrel’s pier',
+        unlockCodexEntries: [
+          {
+            id: 'codex_obs_rigging_guild',
+            title: 'West Cliff Rigging Guild',
+            category: 'faction',
+            summary:
+              'Tight-knit airship mooring crews operating Veridia’s high-altitude storm winches, loyal only to captains who carry hard ledger proof.',
+          },
+        ],
         choices: [
           {
             id: 'c_pier_trust',
@@ -475,6 +532,29 @@ export const STORY_WORLDS: StoryWorld[] = [
         latestNote: 'Ready to prep the bathysphere on your call.',
       },
     ],
+    initialCodexEntries: [
+      {
+        id: 'codex_mer_consortium',
+        title: 'Meridian Deep-Shelf Consortium',
+        category: 'faction',
+        summary:
+          'Joint oceanographic syndicate funding Station Meridian Nine to chart geothermal vents three kilometers beneath the North Atlantic.',
+      },
+      {
+        id: 'codex_mer_first_anomaly',
+        title: 'First 42 Hz Harmonic Anomaly',
+        category: 'history',
+        summary:
+          'A structured three-beat acoustic echo recorded six months prior to launch, dismissed by surface auditors as thermal vent resonance.',
+      },
+      {
+        id: 'codex_mer_phase_echo',
+        title: 'Predictive Phase Echo',
+        category: 'terminology',
+        summary:
+          'Anomalous sonar reflection returning forty seconds ahead of the station’s own calibration transmission cadence.',
+      },
+    ],
     craftingRecipes: [
       {
         id: 'craft_mer_beacon_keycard',
@@ -588,6 +668,15 @@ export const STORY_WORLDS: StoryWorld[] = [
           'Pressurized deep-sea moonpool hangar with yellow research submersible suspended over dark glowing water, industrial steel catwalks and crisp rim lighting',
         parentId: 'mer_deck',
         sourceChoiceLabel: 'Descend to Moonpool Bay',
+        unlockCodexEntries: [
+          {
+            id: 'codex_mer_bathysphere_four',
+            title: 'Bathysphere Four Pressure Lock',
+            category: 'terminology',
+            summary:
+              'Titanium-hull research submersible engineered for 4,000-meter trench dives, stabilized by dual acoustic ballast thrusters.',
+          },
+        ],
         choices: [
           {
             id: 'm_launch_solo',

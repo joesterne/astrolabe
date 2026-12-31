@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
   Backpack,
+  BookMarked,
   Check,
   ChevronDown,
   ChevronUp,
@@ -19,11 +20,14 @@ import {
 } from 'lucide-react';
 import { evaluateTradeOffer } from '../engine/storyEngine';
 import { ScratchpadPanel } from './ScratchpadPanel';
+import { CodexPanel } from './CodexPanel';
 import type {
   CharacterRelationship,
   ChatbotRoleId,
   ChatMessage,
   ChatModelId,
+  CodexCategory,
+  CodexEntry,
   DiscoveredSecret,
   HistoryEntry,
   InventoryItem,
@@ -32,7 +36,7 @@ import type {
   TradeOffer,
 } from '../types/story';
 
-export type SidebarTab = 'tracker' | 'scratchpad' | 'chat';
+export type SidebarTab = 'tracker' | 'scratchpad' | 'codex' | 'chat';
 
 export const CHATBOT_ROLES: Array<{
   id: ChatbotRoleId;
@@ -118,6 +122,15 @@ interface LiveSidebarProps {
   onToggleScratchpadNote: (noteId: string) => void;
   onDeleteScratchpadNote: (noteId: string) => void;
   onChangeScratchpadFreeform: (text: string) => void;
+  codexEntries: CodexEntry[];
+  onAddCodexEntry: (input: {
+    title: string;
+    category: CodexCategory;
+    summary: string;
+  }) => void;
+  onDeleteCodexEntry: (entryId: string) => void;
+  onExportMarkdown: () => void;
+  onExportJson: () => void;
   chatMessages: ChatMessage[];
   selectedRole: ChatbotRoleId;
   onChangeRole: (role: ChatbotRoleId) => void;
@@ -153,6 +166,11 @@ export const LiveSidebar: React.FC<LiveSidebarProps> = ({
   onToggleScratchpadNote,
   onDeleteScratchpadNote,
   onChangeScratchpadFreeform,
+  codexEntries,
+  onAddCodexEntry,
+  onDeleteCodexEntry,
+  onExportMarkdown,
+  onExportJson,
   chatMessages,
   selectedRole,
   onChangeRole,
@@ -305,12 +323,12 @@ export const LiveSidebar: React.FC<LiveSidebarProps> = ({
     >
       {/* Segmented Sidebar Switch */}
       <div className="p-2 border-b border-zinc-200 bg-[#FAFAFA]">
-        <div className="grid grid-cols-3 gap-1 p-1 bg-zinc-200/70 rounded-lg">
+        <div className="grid grid-cols-4 gap-1 p-1 bg-zinc-200/70 rounded-lg">
           <button
             type="button"
             onClick={() => onChangeTab('tracker')}
             aria-pressed={activeTab === 'tracker'}
-            className={`flex items-center justify-center gap-1.5 py-2 px-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] ${
+            className={`flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] ${
               activeTab === 'tracker'
                 ? 'bg-white text-zinc-950 shadow-sm'
                 : 'text-zinc-600 hover:text-zinc-950'
@@ -323,7 +341,7 @@ export const LiveSidebar: React.FC<LiveSidebarProps> = ({
             type="button"
             onClick={() => onChangeTab('scratchpad')}
             aria-pressed={activeTab === 'scratchpad'}
-            className={`flex items-center justify-center gap-1.5 py-2 px-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] ${
+            className={`flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] ${
               activeTab === 'scratchpad'
                 ? 'bg-white text-zinc-950 shadow-sm'
                 : 'text-zinc-600 hover:text-zinc-950'
@@ -334,9 +352,22 @@ export const LiveSidebar: React.FC<LiveSidebarProps> = ({
           </button>
           <button
             type="button"
+            onClick={() => onChangeTab('codex')}
+            aria-pressed={activeTab === 'codex'}
+            className={`flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] ${
+              activeTab === 'codex'
+                ? 'bg-white text-zinc-950 shadow-sm'
+                : 'text-zinc-600 hover:text-zinc-950'
+            }`}
+          >
+            <BookMarked className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>Codex</span>
+          </button>
+          <button
+            type="button"
             onClick={() => onChangeTab('chat')}
             aria-pressed={activeTab === 'chat'}
-            className={`flex items-center justify-center gap-1.5 py-2 px-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] ${
+            className={`flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] ${
               activeTab === 'chat'
                 ? 'bg-white text-zinc-950 shadow-sm'
                 : 'text-zinc-600 hover:text-zinc-950'
@@ -855,6 +886,15 @@ export const LiveSidebar: React.FC<LiveSidebarProps> = ({
           onToggleResolved={onToggleScratchpadNote}
           onDeleteNote={onDeleteScratchpadNote}
           onChangeFreeform={onChangeScratchpadFreeform}
+        />
+      ) : activeTab === 'codex' ? (
+        <CodexPanel
+          entries={codexEntries}
+          currentSceneLabel={currentSceneLabel}
+          onAddEntry={onAddCodexEntry}
+          onDeleteEntry={onDeleteCodexEntry}
+          onExportMarkdown={onExportMarkdown}
+          onExportJson={onExportJson}
         />
       ) : (
         <div className="flex-1 flex flex-col min-h-[460px] lg:min-h-0">

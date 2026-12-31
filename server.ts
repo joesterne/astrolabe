@@ -130,6 +130,7 @@ async function startServer() {
         'Keep the prose vivid, literary, and concise (2 short paragraphs, 90-140 words total).',
         'Include 2 or 3 distinct branching choices for what the player can do next.',
         'Only modify inventory or character relationships when logically triggered by the action.',
+        'If this scene introduces a notable faction, historical event, or world term, include 1 optional codexEntry (category: faction | history | terminology); otherwise leave codexEntries empty.',
         'If an NPC is present in the scene and a barter/exchange fits naturally, include 1 optional tradeOffer using an exact item id from Current Inventory and an exact character id from Current Character Relationships; otherwise leave tradeOffers empty.',
         'For relationshipChanges, use the exact character id from Current Character Relationships.',
       ].join('\n');
@@ -224,6 +225,19 @@ async function startServer() {
                     'minTrust',
                     'trustDeltaOnTrade',
                   ],
+                },
+              },
+              codexEntries: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    id: { type: 'string' },
+                    title: { type: 'string' },
+                    category: { type: 'string', enum: ['faction', 'history', 'terminology'] },
+                    summary: { type: 'string' },
+                  },
+                  required: ['id', 'title', 'category', 'summary'],
                 },
               },
             },
@@ -528,6 +542,7 @@ async function startServer() {
         '- Link choices cleanly to targetNodeId (using exact node ids like "node_2", "node_3") or empty string "" for open-ended AI exploration branches.',
         '- Include 1 or 2 meaningful item-gated choices (requiresItemId) or item/relationship rewards.',
         '- Include 1 or 2 NPC tradeOffers and 1 or 2 craftingRecipes combining two starting inventory item ids to discover a secret item.',
+        '- Include 3 initialCodexEntries covering at least one faction, one historical event, and one key world term.',
         'Respond strictly in JSON.',
       ]
         .filter(Boolean)
@@ -666,6 +681,19 @@ async function startServer() {
                   ],
                 },
               },
+              initialCodexEntries: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    id: { type: 'string' },
+                    title: { type: 'string' },
+                    category: { type: 'string', enum: ['faction', 'history', 'terminology'] },
+                    summary: { type: 'string' },
+                  },
+                  required: ['id', 'title', 'category', 'summary'],
+                },
+              },
             },
             required: [
               'title',
@@ -676,6 +704,7 @@ async function startServer() {
               'scenes',
               'tradeOffers',
               'craftingRecipes',
+              'initialCodexEntries',
             ],
           },
         },
@@ -741,6 +770,12 @@ async function startServer() {
           resultItemName: string;
           resultItemDescription: string;
           secretText: string;
+        }>;
+        initialCodexEntries?: Array<{
+          id: string;
+          title: string;
+          category: 'faction' | 'history' | 'terminology';
+          summary: string;
         }>;
       };
 
@@ -888,6 +923,19 @@ async function startServer() {
           secretText: r.secretText?.trim() || 'Combining these items exposes a hidden clue.',
         }));
 
+      const initialCodexEntries = (parsed.initialCodexEntries ?? [])
+        .filter((e) => e.title?.trim() && e.summary?.trim())
+        .slice(0, 6)
+        .map((e, idx) => ({
+          id: e.id?.trim() || `${worldId}_codex_${idx + 1}`,
+          title: e.title.trim(),
+          category:
+            e.category === 'faction' || e.category === 'history' || e.category === 'terminology'
+              ? e.category
+              : 'terminology',
+          summary: e.summary.trim(),
+        }));
+
       const world = {
         id: worldId,
         title: parsed.title?.trim() || 'Generated Chronicle',
@@ -898,6 +946,7 @@ async function startServer() {
         initialInventory,
         initialCharacters,
         nodes,
+        ...(initialCodexEntries.length > 0 ? { initialCodexEntries } : {}),
         ...(tradeOffers.length > 0 ? { tradeOffers } : {}),
         ...(craftingRecipes.length > 0 ? { craftingRecipes } : {}),
       };

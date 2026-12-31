@@ -36,6 +36,22 @@ export interface CharacterRelationship {
   latestNote: string;
 }
 
+export type CodexCategory = 'faction' | 'history' | 'terminology';
+
+export interface CodexSeedEntry {
+  id: string;
+  title: string;
+  category: CodexCategory;
+  summary: string;
+  discoveredIn?: string;
+}
+
+export interface CodexEntry extends CodexSeedEntry {
+  source: 'story' | 'player';
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface StoryChoice {
   id: string;
   label: string;
@@ -47,6 +63,7 @@ export interface StoryChoice {
   addItems?: InventoryItem[];
   removeItemIds?: string[];
   relationshipChanges?: RelationshipChange[];
+  unlockCodexEntries?: CodexSeedEntry[];
 }
 
 export interface TradeOffer {
@@ -78,6 +95,7 @@ export interface StoryNode {
   isAiGenerated?: boolean;
   choices: StoryChoice[];
   tradeOffers?: TradeOffer[];
+  unlockCodexEntries?: CodexSeedEntry[];
 }
 
 export interface CraftingRecipe {
@@ -86,6 +104,7 @@ export interface CraftingRecipe {
   resultItem: InventoryItem;
   secretText: string;
   consumeIngredientIds?: string[];
+  unlockCodexEntries?: CodexSeedEntry[];
 }
 
 export interface DiscoveredSecret {
@@ -105,6 +124,7 @@ export interface StoryWorld {
   startNodeId: string;
   initialInventory: InventoryItem[];
   initialCharacters: CharacterRelationship[];
+  initialCodexEntries?: CodexSeedEntry[];
   nodes: Record<string, StoryNode>;
   tradeOffers?: TradeOffer[];
   craftingRecipes?: CraftingRecipe[];
@@ -119,6 +139,7 @@ export interface StateSnapshot {
   completedCraftRecipeIds: string[];
   discoveredSecrets: DiscoveredSecret[];
   scratchpadNotes: ScratchpadNote[];
+  codexEntries?: CodexEntry[];
   lastEventSummary: string | null;
 }
 
@@ -157,6 +178,7 @@ export interface StorySessionState {
   discoveredSecrets?: DiscoveredSecret[];
   scratchpadNotes?: ScratchpadNote[];
   scratchpadFreeform?: string;
+  codexEntries?: CodexEntry[];
   snapshotsByNodeId?: Record<string, StateSnapshot>;
   lastEventSummary: string | null;
 }
@@ -202,5 +224,11 @@ export interface AiGeneratedScenePayload {
     receiveItemDescription: string;
     minTrust: number;
     trustDeltaOnTrade: number;
+  }>;
+  codexEntries?: Array<{
+    id: string;
+    title: string;
+    category: CodexCategory;
+    summary: string;
   }>;
 }

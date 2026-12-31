@@ -1,12 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { STORY_WORLDS } from './data/stories';
 import {
+  addManualCodexEntry,
   addScratchpadNote,
   applyAiGeneratedBranch,
   applyPrebuiltChoice,
   attachSceneIllustration,
   createInitialSession,
   createLinkedChildNode,
+  deleteCodexEntry,
   deleteNodeAndUnlink,
   deleteScratchpadNote,
   executeCraftingRecipe,
@@ -16,6 +18,7 @@ import {
   findMatchingCraftingRecipe,
   getAvailableTradesForNode,
   getMergedNodes,
+  getResolvedCodexEntries,
   jumpToVisitedNode,
   rewindToHistoryEntry,
   rewindToNodeSnapshot,
@@ -52,6 +55,7 @@ import type {
   ChatbotRoleId,
   ChatMessage,
   ChatModelId,
+  CodexCategory,
   ImageResolution,
   ScratchpadNoteKind,
   StoryChoice,
@@ -337,6 +341,24 @@ export default function App() {
 
   const handleChangeScratchpadFreeform = (text: string) => {
     updateActiveSession((prev) => updateScratchpadFreeform(prev, text));
+  };
+
+  const handleAddCodexEntry = (input: {
+    title: string;
+    category: CodexCategory;
+    summary: string;
+  }) => {
+    const sceneLabel = `Scene ${String(currentNode.chapterNumber).padStart(2, '0')} · ${currentNode.title}`;
+    updateActiveSession((prev) =>
+      addManualCodexEntry(activeWorld, prev, {
+        ...input,
+        discoveredIn: sceneLabel,
+      })
+    );
+  };
+
+  const handleDeleteCodexEntry = (entryId: string) => {
+    updateActiveSession((prev) => deleteCodexEntry(activeWorld, prev, entryId));
   };
 
   const handleProposeBarter = async (input: {
@@ -1053,6 +1075,11 @@ export default function App() {
               onToggleScratchpadNote={handleToggleScratchpadNote}
               onDeleteScratchpadNote={handleDeleteScratchpadNote}
               onChangeScratchpadFreeform={handleChangeScratchpadFreeform}
+              codexEntries={getResolvedCodexEntries(activeWorld, currentSession)}
+              onAddCodexEntry={handleAddCodexEntry}
+              onDeleteCodexEntry={handleDeleteCodexEntry}
+              onExportMarkdown={handleExportMarkdown}
+              onExportJson={handleExportJson}
               chatMessages={chatMessages}
               selectedRole={selectedRole}
               onChangeRole={setSelectedRole}

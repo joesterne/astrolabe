@@ -1,6 +1,9 @@
 import type {
   AiGeneratedScenePayload,
   CharacterRelationship,
+  CodexCategory,
+  CodexEntry,
+  CodexSeedEntry,
   CraftingRecipe,
   DiscoveredSecret,
   ImageResolution,
@@ -16,6 +19,50 @@ import type {
   TradeOffer,
 } from '../types/story';
 
+export function buildSeededCodexEntries(
+  world: StoryWorld,
+  now = 0
+): CodexEntry[] {
+  const startNode = world.nodes[world.startNodeId];
+  const startLabel = startNode
+    ? `Scene ${String(startNode.chapterNumber).padStart(2, '0')} · ${startNode.title}`
+    : 'Opening';
+  const rawSeeds = [
+    ...(world.initialCodexEntries ?? []),
+    ...(startNode?.unlockCodexEntries ?? []),
+  ];
+  const result: CodexEntry[] = [];
+  const seenKeys = new Set<string>();
+
+  for (const seed of rawSeeds) {
+    if (!seed?.title?.trim() || !seed?.summary?.trim()) continue;
+    const normKey = `${seed.category}:${seed.title.trim().toLowerCase()}`;
+    if (seenKeys.has(normKey)) continue;
+    seenKeys.add(normKey);
+    result.push({
+      id: seed.id?.trim() || `codex_${normKey.replace(/[^a-z0-9]+/g, '_')}`,
+      title: seed.title.trim(),
+      category: seed.category,
+      summary: seed.summary.trim(),
+      discoveredIn: seed.discoveredIn || startLabel,
+      source: 'story',
+      createdAt: now,
+      updatedAt: now,
+    });
+  }
+  return result;
+}
+
+export function getResolvedCodexEntries(
+  world: StoryWorld,
+  session: StorySessionState
+): CodexEntry[] {
+  if (Array.isArray(session.codexEntries)) {
+    return session.codexEntries;
+  }
+  return buildSeededCodexEntries(world, 0);
+}
+
 export function captureStateSnapshot(session: StorySessionState): StateSnapshot {
   return {
     currentNodeId: session.currentNodeId,
@@ -29,6 +76,7 @@ export function captureStateSnapshot(session: StorySessionState): StateSnapshot 
       ingredientNames: [...s.ingredientNames] as [string, string],
     })),
     scratchpadNotes: (session.scratchpadNotes ?? []).map((n) => ({ ...n })),
+    codexEntries: (session.codexEntries ?? []).map((e) => ({ ...e })),
     lastEventSummary: session.lastEventSummary,
   };
 }
@@ -63,6 +111,7 @@ export function createInitialSession(world: StoryWorld): StorySessionState {
     discoveredSecrets: [],
     scratchpadNotes: [],
     scratchpadFreeform: '',
+    codexEntries: buildSeededCodexEntries(world, 0),
     lastEventSummary: null,
   };
 
@@ -218,7 +267,23 @@ export function applyPrebuiltChoice(
     choice.relationshipChanges
   );
 
-  const combinedDeltas = [...invResult.changesText, ...relResult.changesText].join(' · ');
+  const sceneLabel = `Scene ${String(targetNode.chapterNumber).padStart(2, '0')} · ${targetNode.title}`;
+  const codexUnlockSeeds = [
+    ...(choice.unlockCodexEntries ?? []),
+    ...(targetNode.unlockCodexEntries ?? []),
+  ];
+  const unlockedCodex = mergeCodexSeeds(
+    session.codexEntries ?? buildSeededCodexEntries(world, 0),
+    codexUnlockSeeds,
+    sceneLabel,
+    now
+  );
+
+  const combinedDeltas = [
+    ...invResult.changesText,
+    ...relResult.changesText,
+    ...(unlockedCodex.addedCount > 0 ? [`+${unlockedCodex.addedCount} Codex`] : []),
+  ].join(' · ');
   const visitedNodeIds = session.visitedNodeIds.includes(targetNode.id)
     ? session.visitedNodeIds
     : [...session.visitedNodeIds, targetNode.id];
@@ -229,6 +294,7 @@ export function applyPrebuiltChoice(
     visitedNodeIds,
     inventory: invResult.items,
     characters: relResult.characters,
+    codexEntries: unlockedCodex.entries,
     lastEventSummary: combinedDeltas || `Entered ${targetNode.title}`,
     history: [
       ...session.history,
@@ -361,7 +427,29 @@ export function applyAiGeneratedBranch(
     choices: updatedParentChoices,
   };
 
-  const combinedDeltas = [...invResult.changesText, ...relResult.changesText].join(' · ');
+  const sceneLabel = `Scene ${String(nextChapterNumber).padStart(2, '0')} · ${newNode.title}`;
+  const codexSeeds: CodexSeedEntry[] = (payload.codexEntries ?? [])
+    .filter((c) => c.title?.trim() && c.summary?.trim())
+    .map((c, idx) => ({
+      id: c.id?.trim() || `${newNodeId}_codex_${idx}`,
+      title: c.title.trim(),
+      category: c.category,
+      summary: c.summary.trim(),
+      discoveredIn: sceneLabel,
+    }));
+
+  const unlockedCodex = mergeCodexSeeds(
+    session.codexEntries ?? buildSeededCodexEntries(world, 0),
+    codexSeeds,
+    sceneLabel,
+    now
+  );
+
+  const combinedDeltas = [
+    ...invResult.changesText,
+    ...relResult.changesText,
+    ...(unlockedCodex.addedCount > 0 ? [`+${unlockedCodex.addedCount} Codex`] : []),
+  ].join(' · ');
 
   const nextState: StorySessionState = {
     ...session,
@@ -370,6 +458,7 @@ export function applyAiGeneratedBranch(
     inventory: invResult.items,
     characters: relResult.characters,
     customNodes: updatedCustomNodes,
+    codexEntries: unlockedCodex.entries,
     lastEventSummary: combinedDeltas || `Branched to ${newNode.title}`,
     history: [
       ...session.history,
@@ -905,6 +994,128 @@ export function updateScratchpadFreeform(
   };
 }
 
+const VALID_CODEX_CATEGORIES = new Set<CodexCategory>([
+  'faction',
+  'history',
+  'terminology',
+]);
+
+function normalizeCodexCategory(category?: string): CodexCategory {
+  return category && VALID_CODEX_CATEGORIES.has(category as CodexCategory)
+    ? (category as CodexCategory)
+    : 'terminology';
+}
+
+export function mergeCodexSeeds(
+  existing: CodexEntry[],
+  seeds: CodexSeedEntry[],
+  defaultSceneLabel: string,
+  now = Date.now()
+): { entries: CodexEntry[]; addedCount: number } {
+  if (!seeds || seeds.length === 0) {
+    return { entries: existing, addedCount: 0 };
+  }
+
+  const next = existing.map((e) => ({ ...e }));
+  let addedCount = 0;
+
+  for (const seed of seeds) {
+    const title = seed?.title?.trim();
+    const summary = seed?.summary?.trim();
+    if (!title || !summary) continue;
+
+    const category = normalizeCodexCategory(seed.category);
+    const id = seed.id?.trim() || `codex_${category}_${title.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`;
+    const alreadyExists = next.some(
+      (e) =>
+        e.id === id ||
+        (e.category === category && e.title.toLowerCase() === title.toLowerCase())
+    );
+    if (alreadyExists) continue;
+
+    next.unshift({
+      id,
+      title,
+      category,
+      summary,
+      discoveredIn: seed.discoveredIn || defaultSceneLabel,
+      source: 'story',
+      createdAt: now,
+      updatedAt: now,
+    });
+    addedCount += 1;
+  }
+
+  return { entries: next, addedCount };
+}
+
+export function addManualCodexEntry(
+  world: StoryWorld,
+  session: StorySessionState,
+  input: {
+    title: string;
+    category: CodexCategory;
+    summary: string;
+    discoveredIn?: string;
+  },
+  now = Date.now()
+): StorySessionState {
+  const title = input.title.trim();
+  const summary = input.summary.trim();
+  if (!title || !summary) {
+    return session;
+  }
+
+  const category = normalizeCodexCategory(input.category);
+  const existing = session.codexEntries ?? buildSeededCodexEntries(world, 0);
+  const existingIdx = existing.findIndex(
+    (e) => e.category === category && e.title.toLowerCase() === title.toLowerCase()
+  );
+
+  if (existingIdx >= 0) {
+    return {
+      ...session,
+      codexEntries: existing.map((e, i) =>
+        i === existingIdx
+          ? {
+              ...e,
+              summary,
+              updatedAt: now,
+            }
+          : e
+      ),
+    };
+  }
+
+  const newEntry: CodexEntry = {
+    id: `codex_player_${now}_${existing.length}`,
+    title,
+    category,
+    summary,
+    discoveredIn: input.discoveredIn,
+    source: 'player',
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  return {
+    ...session,
+    codexEntries: [newEntry, ...existing],
+  };
+}
+
+export function deleteCodexEntry(
+  world: StoryWorld,
+  session: StorySessionState,
+  entryId: string
+): StorySessionState {
+  const existing = session.codexEntries ?? buildSeededCodexEntries(world, 0);
+  return {
+    ...session,
+    codexEntries: existing.filter((e) => e.id !== entryId),
+  };
+}
+
 export function findMatchingCraftingRecipe(
   world: StoryWorld,
   itemAId: string,
@@ -995,10 +1206,21 @@ export function executeCraftingRecipe(
     now
   );
 
+  const withCodex =
+    recipe.unlockCodexEntries && recipe.unlockCodexEntries.length > 0
+      ? mergeCodexSeeds(
+          withClue.codexEntries ?? buildSeededCodexEntries(world, 0),
+          recipe.unlockCodexEntries,
+          sceneLabel ?? 'Crafting Bench',
+          now
+        ).entries
+      : withClue.codexEntries;
+
   const combinedDeltas = invResult.changesText.join(' · ');
 
   return {
     ...withClue,
+    ...(withCodex ? { codexEntries: withCodex } : {}),
     lastEventSummary: `Discovered ${recipe.resultItem.name} (${combinedDeltas})`,
     history: [
       ...session.history,
@@ -1138,6 +1360,9 @@ function applySnapshotToSession(
       ingredientNames: [...s.ingredientNames] as [string, string],
     })),
     scratchpadNotes: snapshot.scratchpadNotes.map((n) => ({ ...n })),
+    ...(Array.isArray(snapshot.codexEntries)
+      ? { codexEntries: snapshot.codexEntries.map((e) => ({ ...e })) }
+      : {}),
     history: trimmedHistory,
     snapshotsByNodeId: nextSnapshotsByNodeId,
     lastEventSummary: summary,

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  addManualCodexEntry,
   addScratchpadNote,
   applyAiGeneratedBranch,
   applyInventoryUpdates,
@@ -9,6 +10,7 @@ import {
   attachSceneIllustration,
   createInitialSession,
   createLinkedChildNode,
+  deleteCodexEntry,
   deleteNodeAndUnlink,
   deleteNodeChoice,
   deleteScratchpadNote,
@@ -642,6 +644,188 @@ test('snapshot rewind restores inventory, character trust, craft secrets, and hi
   assert.equal(rewoundToStart.inventory.some((i) => i.id === 'seal'), true);
 });
 
+test('lore codex seeds initial entries, unlocks on scenes/choices/AI without duplicates, supports manual CRUD, and rewinds on snapshots', () => {
+  const codexWorld: StoryWorld = {
+    ...mockWorld,
+    initialCodexEntries: [
+      {
+        id: 'c_faction_guild',
+        title: 'Horology Guild',
+        category: 'faction',
+        summary: 'Custodians of the civic clockwork spires.',
+      },
+      {
+        id: 'c_history_audit',
+        title: 'The Stilling of 1894',
+        category: 'history',
+        summary: 'Three-minute silence across all city bells.',
+      },
+    ],
+    nodes: {
+      ...mockWorld.nodes,
+      n1: {
+        ...mockWorld.nodes.n1,
+        unlockCodexEntries: [
+          {
+            id: 'c_term_azimuth',
+            title: 'Azimuth Ring',
+            category: 'terminology',
+            summary: 'Bronze calibration collar around the main lens.',
+          },
+        ],
+      },
+      n2: {
+        ...mockWorld.nodes.n2,
+        unlockCodexEntries: [
+          {
+            id: 'c_term_station4',
+            title: 'Pneumatic Station 4',
+            category: 'terminology',
+            summary: 'Subterranean dispatch line beneath the study.',
+          },
+        ],
+      },
+    },
+  };
 
+  let session = createInitialSession(codexWorld);
+  assert.equal(session.codexEntries?.length, 3);
 
+  // Blank title or summary is ignored
+  const unchanged = addManualCodexEntry(codexWorld, session, {
+    title: '   ',
+    category: 'faction',
+    summary: 'Missing title',
+  });
+  assert.equal(unchanged.codexEntries?.length, 3);
 
+  // Manual entry adds player-sourced lore
+  session = addManualCodexEntry(
+    codexWorld,
+    session,
+    {
+      title: 'Harbor Signal Code',
+      category: 'terminology',
+      summary: 'Two amber pulses mean mooring hold.',
+      discoveredIn: 'Scene 01 · The Hall',
+    },
+    1000
+  );
+  assert.equal(session.codexEntries?.length, 4);
+  assert.equal(session.codexEntries?.[0].source, 'player');
+
+  // Entering n2 unlocks Station 4 automatically
+  session = applyPrebuiltChoice(codexWorld, session, codexWorld.nodes.n1.choices[0], 2000);
+  assert.equal(session.codexEntries?.some((e) => e.id === 'c_term_station4'), true);
+  assert.equal(session.codexEntries?.length, 5);
+
+  // AI branch unlocks new codex entries without duplicating existing titles
+  session = applyAiGeneratedBranch(
+    codexWorld,
+    session,
+    'Ask Vance about the archive',
+    {
+      title: 'Lower Vault',
+      location: 'Vault',
+      prose: 'Lantern light sweeps over brass canisters.',
+      imagePrompt: 'Brass vault canisters',
+      addItems: [],
+      removeItemIds: [],
+      relationshipChanges: [],
+      choices: [{ label: 'Continue', consequenceHint: 'Explore' }],
+      codexEntries: [
+        {
+          id: 'c_hist_schism',
+          title: 'Cartographer Schism',
+          category: 'history',
+          summary: 'Split between dome astronomers and pier navigators.',
+        },
+        {
+          id: 'dup_station4',
+          title: 'pneumatic station 4',
+          category: 'terminology',
+          summary: 'Duplicate title should not double-add.',
+        },
+      ],
+    },
+    3000
+  );
+  assert.equal(session.codexEntries?.length, 6);
+  assert.equal(session.codexEntries?.[0].title, 'Cartographer Schism');
+
+  // Snapshot rewind back to n1 restores initial 4 entries (before n2 & AI discoveries)
+  const rewound = rewindToNodeSnapshot(codexWorld, session, 'n1');
+  assert.equal(rewound.codexEntries?.length, 3);
+
+  // Delete entry removes it cleanly
+  const afterDelete = deleteCodexEntry(codexWorld, session, 'c_hist_schism');
+  assert.equal(afterDelete.codexEntries?.some((e) => e.id === 'c_hist_schism'), false);
+});
+
+test('exportStoryToJson and exportStoryToMarkdown include discovered and player codex entries and preserve them on import', () => {
+  const codexWorld: StoryWorld = {
+    ...mockWorld,
+    initialCodexEntries: [
+      {
+        id: 'codex_faction_1',
+        title: 'Horology Guild',
+        category: 'faction',
+        summary: 'Keepers of the dome astrolabe.',
+      },
+      {
+        id: 'codex_hist_1',
+        title: 'The Great Stilling',
+        category: 'history',
+        summary: 'Three-minute solstice halt in 1894.',
+      },
+    ],
+    nodes: {
+      ...mockWorld.nodes,
+      n2: {
+        ...mockWorld.nodes.n2,
+        unlockCodexEntries: [
+          {
+            id: 'codex_term_station4',
+            title: 'Pneumatic Station 4',
+            category: 'terminology',
+            summary: 'Subterranean canister trunk.',
+          },
+        ],
+      },
+    },
+  };
+
+  let session = createInitialSession(codexWorld);
+  session = applyPrebuiltChoice(codexWorld, session, codexWorld.nodes.n1.choices[0], 1000);
+  session = addManualCodexEntry(
+    codexWorld,
+    session,
+    {
+      title: 'Rigging Whistle Code',
+      category: 'terminology',
+      summary: 'Two blasts signal mooring clear.',
+      discoveredIn: 'Scene 02 · The Study',
+    },
+    1100
+  );
+
+  const json = exportStoryToJson(codexWorld, session);
+  const parsedPkg = JSON.parse(json) as { codexEntries?: Array<{ title: string }> };
+  assert.equal(parsedPkg.codexEntries?.length, 4);
+  assert.ok(parsedPkg.codexEntries?.some((e) => e.title === 'Pneumatic Station 4'));
+  assert.ok(parsedPkg.codexEntries?.some((e) => e.title === 'Rigging Whistle Code'));
+
+  const reimported = parseImportedStoryJson(json);
+  assert.equal(reimported.initialCodexEntries?.length, 4);
+  assert.ok(reimported.initialCodexEntries?.some((e) => e.title === 'Rigging Whistle Code'));
+
+  const md = exportStoryToMarkdown(codexWorld, session);
+  assert.ok(md.includes('## Lore Codex'));
+  assert.ok(md.includes('### Factions'));
+  assert.ok(md.includes('**Horology Guild** *(Discovered · Scene 01 · The Hall)*: Keepers of the dome astrolabe.'));
+  assert.ok(md.includes('### History'));
+  assert.ok(md.includes('**The Great Stilling**'));
+  assert.ok(md.includes('### Terminology'));
+  assert.ok(md.includes('**Pneumatic Station 4** *(Discovered · Scene 02 · The Study)*: Subterranean canister trunk.'));
+  assert.ok(md.includes('**Rigging Whistle Code** *(Player Entry · Scene 02 · The Study)*: Two blasts signal mooring clear.'));
+});
